@@ -6,7 +6,6 @@ using System.Text;
 using FVNever.Reuse.Dep5;
 using FVNever.Reuse.ReuseToml;
 using GitignoreParserNet;
-using JetBrains.Annotations;
 using Microsoft.Extensions.FileSystemGlobbing;
 using TruePath;
 using TruePath.SystemIo;
@@ -17,7 +16,6 @@ namespace FVNever.Reuse;
 /// Provides high-level operations for scanning a directory and extracting REUSE licensing information
 /// from files, sidecar <c>.license</c> files, <c>REUSE.toml</c> files, and DEP-5 metadata.
 /// </summary>
-[PublicAPI]
 public static class ReuseDirectory
 {
     /// <summary>

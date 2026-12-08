@@ -4,7 +4,6 @@
 
 using System.Collections.Immutable;
 using FVNever.Reuse.Commenters;
-using JetBrains.Annotations;
 using TruePath;
 using TruePath.SystemIo;
 
@@ -146,7 +145,6 @@ public record ReuseFileEntry(
     /// <param name="baseDirectory">The directory to calculate relative ordering of files for deterministic output.</param>
     /// <param name="entries">A sequence of entries to combine.</param>
     /// <returns>A combined entry with deduplicated license identifiers and copyright notices.</returns>
-    [PublicAPI]
     public static ReuseCombinedEntry CombineEntries(AbsolutePath baseDirectory, IEnumerable<ReuseFileEntry> entries)
     {
         var licenses = new List<string>();
@@ -195,6 +193,33 @@ public record ReuseFileEntry(
     }
 
     // REUSE-IgnoreEnd
+
+    /// <summary>
+    /// Determines whether this entry is equal to <paramref name="other"/>: the paths should be equal, and the license
+    /// identifiers and copyright notices should have equal contents in the same order.
+    /// </summary>
+    /// <param name="other">The entry to compare with.</param>
+    /// <returns><c>true</c> if the entries are equal; otherwise, <c>false</c>.</returns>
+    public virtual bool Equals(ReuseFileEntry? other)
+    {
+        if (ReferenceEquals(this, other)) return true;
+        return other is not null
+               && EqualityContract == other.EqualityContract
+               && Path == other.Path
+               && ImmutableArrayEquality.Equals(LicenseIdentifiers, other.LicenseIdentifiers)
+               && ImmutableArrayEquality.Equals(CopyrightNotices, other.CopyrightNotices);
+    }
+
+    /// <inheritdoc/>
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(EqualityContract);
+        hash.Add(Path);
+        ImmutableArrayEquality.AddTo(ref hash, LicenseIdentifiers);
+        ImmutableArrayEquality.AddTo(ref hash, CopyrightNotices);
+        return hash.ToHashCode();
+    }
 }
 
 /// <summary>
@@ -202,8 +227,54 @@ public record ReuseFileEntry(
 /// </summary>
 /// <param name="LicenseIdentifiers">Deduplicated SPDX license identifiers in their combined order.</param>
 /// <param name="CopyrightNotices">Deduplicated copyright notices in their combined order.</param>
-[PublicAPI]
 public record ReuseCombinedEntry(
     ImmutableArray<string> LicenseIdentifiers,
-    ImmutableArray<CopyrightNotice> CopyrightNotices
-);
+    ImmutableArray<CopyrightNotice> CopyrightNotices)
+{
+    /// <summary>
+    /// Determines whether this entry is equal to <paramref name="other"/>: the license identifiers and copyright
+    /// notices should have equal contents in the same order.
+    /// </summary>
+    /// <param name="other">The entry to compare with.</param>
+    /// <returns><c>true</c> if the entries are equal; otherwise, <c>false</c>.</returns>
+    public virtual bool Equals(ReuseCombinedEntry? other)
+    {
+        if (ReferenceEquals(this, other)) return true;
+        return other is not null
+               && EqualityContract == other.EqualityContract
+               && ImmutableArrayEquality.Equals(LicenseIdentifiers, other.LicenseIdentifiers)
+               && ImmutableArrayEquality.Equals(CopyrightNotices, other.CopyrightNotices);
+    }
+
+    /// <inheritdoc/>
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(EqualityContract);
+        ImmutableArrayEquality.AddTo(ref hash, LicenseIdentifiers);
+        ImmutableArrayEquality.AddTo(ref hash, CopyrightNotices);
+        return hash.ToHashCode();
+    }
+}
+
+file static class ImmutableArrayEquality
+{
+    public static bool Equals<T>(ImmutableArray<T> a, ImmutableArray<T> b)
+    {
+        if (a.IsDefault || b.IsDefault) return a.IsDefault == b.IsDefault;
+        return a.AsSpan().SequenceEqual(b.AsSpan(), EqualityComparer<T>.Default);
+    }
+
+    public static void AddTo<T>(ref HashCode hash, ImmutableArray<T> array)
+    {
+        if (array.IsDefault)
+        {
+            hash.Add(-1);
+            return;
+        }
+
+        hash.Add(array.Length);
+        foreach (var item in array)
+            hash.Add(item);
+    }
+}

@@ -83,6 +83,81 @@ public class ReuseFileEntryTests
         Assert.Null(copyright.ContactAddress);
     }
 
+    private static readonly AbsolutePath Root = Temporary.SystemTempDirectory();
+
+    private static ReuseFileEntry Entry(
+        string path = "a.cs",
+        string[]? licenses = null,
+        string[]? copyrights = null) =>
+        new(
+            Root / path,
+            [..licenses ?? ["MIT", "Apache-2.0"]],
+            [..(copyrights ?? ["SPDX-FileCopyrightText: 2026 Foo", "SPDX-FileCopyrightText: 2025 Bar"])
+                .Select(CopyrightNotice.Parse)]);
+
+    [Fact]
+    public void EntriesWithSameContentsAreEqual()
+    {
+        var a = Entry();
+        var b = Entry();
+
+        Assert.Equal(a, b);
+        Assert.True(a == b);
+        Assert.False(a != b);
+        Assert.Equal(a.GetHashCode(), b.GetHashCode());
+    }
+
+    [Fact]
+    public void EntriesWithDifferentPathsAreNotEqual()
+    {
+        Assert.NotEqual(Entry(path: "a.cs"), Entry(path: "b.cs"));
+    }
+
+    [Fact]
+    public void EntriesWithDifferentLicensesAreNotEqual()
+    {
+        Assert.NotEqual(Entry(licenses: ["MIT"]), Entry(licenses: ["Apache-2.0"]));
+        Assert.NotEqual(Entry(licenses: ["MIT"]), Entry(licenses: ["MIT", "Apache-2.0"]));
+    }
+
+    [Fact]
+    public void EntriesWithDifferentCopyrightsAreNotEqual()
+    {
+        Assert.NotEqual(
+            Entry(copyrights: ["SPDX-FileCopyrightText: 2026 Foo"]),
+            Entry(copyrights: ["SPDX-FileCopyrightText: 2026 Bar"]));
+    }
+
+    [Fact]
+    public void EntryEqualityIsOrderSensitive()
+    {
+        Assert.NotEqual(Entry(licenses: ["MIT", "Apache-2.0"]), Entry(licenses: ["Apache-2.0", "MIT"]));
+        Assert.NotEqual(
+            Entry(copyrights: ["SPDX-FileCopyrightText: Foo", "SPDX-FileCopyrightText: Bar"]),
+            Entry(copyrights: ["SPDX-FileCopyrightText: Bar", "SPDX-FileCopyrightText: Foo"]));
+    }
+
+    [Fact]
+    public void EntriesWithDefaultArraysAreHandled()
+    {
+        var path = Root / "a.cs";
+        var a = new ReuseFileEntry(path, default, default);
+        var b = new ReuseFileEntry(path, default, default);
+        var empty = new ReuseFileEntry(path, [], []);
+
+        Assert.Equal(a, b);
+        Assert.Equal(a.GetHashCode(), b.GetHashCode());
+        Assert.NotEqual(a, empty);
+        Assert.NotEqual(empty, a);
+    }
+
+    [Fact]
+    public void EqualEntriesAreDeduplicatedInHashSet()
+    {
+        var set = new HashSet<ReuseFileEntry> { Entry(), Entry(), Entry(path: "b.cs") };
+        Assert.Equal(2, set.Count);
+    }
+
     private static async Task<ReuseFileEntry?> ParseFileEntry(string content)
     {
         var file = Temporary.CreateTempFile();
