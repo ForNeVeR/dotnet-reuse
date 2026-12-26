@@ -10,6 +10,10 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+### Added
+- [#66](https://github.com/ForNeVeR/dotnet-reuse/issues/66): `ReuseFileEntry.UpdateFileContents` now generates proper comments for more file types: `.csproj`, `.fs`, `.fsi`, `.fsproj`, `.fsx`, `.js`, `.props`, `.py`, `.sh`, `.targets`, `.toml`, `.ts`, `.yaml`, and `Dockerfile`.
+
 ## [2.0.1] - 2026-12-08
 ### Fixed
 - `ReuseFileEntry` and `ReuseCombinedEntry` now compare their license identifiers and copyright notices by contents (in order) in `Equals` and `GetHashCode`, instead of by array reference.

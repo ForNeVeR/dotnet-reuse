@@ -98,6 +98,56 @@ public class UpdateFileTests
         SPDX-License-Identifier: MIT
         """);
 
+    [Theory]
+    [InlineData("file.fs")]
+    [InlineData("file.fsi")]
+    [InlineData("file.fsx")]
+    [InlineData("file.js")]
+    [InlineData("file.ts")]
+    public Task UpdateFileWithSlashComments(string fileName) => DoTest(
+        "content\n",
+        x => new ReuseFileEntry(x / fileName, Licenses, Contributors),
+        """
+        // SPDX-FileCopyrightText: Friedrich von Never <friedrich@fornever.me>
+        //
+        // SPDX-License-Identifier: MIT
+        content
+        """);
+
+    [Theory]
+    [InlineData("file.py")]
+    [InlineData("file.sh")]
+    [InlineData("file.toml")]
+    [InlineData("file.yaml")]
+    [InlineData("file.dockerfile")]
+    [InlineData("Dockerfile")]
+    public Task UpdateFileWithHashComments(string fileName) => DoTest(
+        "content\n",
+        x => new ReuseFileEntry(x / fileName, Licenses, Contributors),
+        """
+        # SPDX-FileCopyrightText: Friedrich von Never <friedrich@fornever.me>
+        #
+        # SPDX-License-Identifier: MIT
+        content
+        """);
+
+    [Theory]
+    [InlineData("file.csproj")]
+    [InlineData("file.fsproj")]
+    [InlineData("file.props")]
+    [InlineData("file.targets")]
+    public Task UpdateFileWithXmlComments(string fileName) => DoTest(
+        "<Project />\n",
+        x => new ReuseFileEntry(x / fileName, Licenses, Contributors),
+        """
+        <!--
+        SPDX-FileCopyrightText: Friedrich von Never <friedrich@fornever.me>
+
+        SPDX-License-Identifier: MIT
+        -->
+        <Project />
+        """);
+
     [Fact]
     public Task UpdateBinaryFile() => DoWithTempDir(async dir =>
     {
