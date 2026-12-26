@@ -101,7 +101,15 @@ public record ReuseFileEntry(
     ///     This method will try to detect binary files, and automatically put the metadata for them into the
     ///     corresponding <c>.license</c> files.
     /// </para>
+    /// <para>
+    ///     The same applies to the text file types for which a comment header is impossible or impractical:
+    ///     <c>.json</c> and <c>.slnx</c>.
+    /// </para>
     /// </summary>
+    /// <param name="commenter">
+    /// The commenter used to write the metadata into the file itself, for any type of text file. If not passed, it is
+    /// chosen by the file type. Has no effect on binary files.
+    /// </param>
     /// <remarks>
     /// <para>
     ///     Note that this method guarantees correct updates only for quite strict formats of metadata — mostly for the
@@ -115,7 +123,7 @@ public record ReuseFileEntry(
     /// </remarks>
     public async Task UpdateFileContents(ICommenter? commenter = null)
     {
-        if (await IsBinaryFile())
+        if (await IsBinaryFile() || (commenter is null && DefaultCommenters.ShouldUseLicenseFile(Path)))
         {
             if (Path.GetExtensionWithoutDot() == "license")
             {

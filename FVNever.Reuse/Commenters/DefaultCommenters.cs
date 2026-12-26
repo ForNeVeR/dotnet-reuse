@@ -9,6 +9,17 @@ namespace FVNever.Reuse.Commenters;
 // REUSE-IgnoreStart
 internal static class DefaultCommenters
 {
+    /// <summary>
+    /// Determines whether the metadata for this file should be stored in a <c>.license</c> file by default, even though
+    /// the file itself is a text one.
+    /// </summary>
+    public static bool ShouldUseLicenseFile(LocalPath path) => path.GetExtensionWithoutDot() switch
+    {
+        "json" => true, // doesn't support comments
+        "slnx" => true, // supports comments, but they may disappear when a tool modifies the solution
+        _ => false
+    };
+
     public static ICommenter Guess(LocalPath path)
     {
         if (path.FileName == "Dockerfile") return new HashCommenter();
