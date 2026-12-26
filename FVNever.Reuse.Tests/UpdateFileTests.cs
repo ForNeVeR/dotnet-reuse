@@ -212,6 +212,69 @@ public class UpdateFileTests
         Assert.False((dir / $"{fileName}.license").ExistsFile());
     });
 
+    private const string HashHeader =
+        "# SPDX-FileCopyrightText: Friedrich von Never <friedrich@fornever.me>\n#\n# SPDX-License-Identifier: MIT\n";
+    private const string SlashHeader =
+        "// SPDX-FileCopyrightText: Friedrich von Never <friedrich@fornever.me>\n//\n// SPDX-License-Identifier: MIT\n";
+    private const string XmlHeader =
+        "<!--\nSPDX-FileCopyrightText: Friedrich von Never <friedrich@fornever.me>\n\nSPDX-License-Identifier: MIT\n-->\n";
+
+    private const string OldHashHeader = "# SPDX-FileCopyrightText: None\n#\n# SPDX-License-Identifier: Apache-2.0\n";
+    private const string OldSlashHeader = "// SPDX-FileCopyrightText: None\n//\n// SPDX-License-Identifier: Apache-2.0\n";
+    private const string OldXmlHeader = "<!--\nSPDX-FileCopyrightText: None\n\nSPDX-License-Identifier: Apache-2.0\n-->\n";
+
+    private const string FrontMatter = "---\ntitle: x\n---\n";
+    private const string DockerDirectives = "# syntax=docker/dockerfile:1\n# Escape = `\n";
+
+    [Theory]
+    // Shebang:
+    [InlineData("file.sh", "#!/bin/sh\necho", "#!/bin/sh\n" + HashHeader + "echo")]
+    [InlineData("file.sh", "#!/bin/sh\n\necho", "#!/bin/sh\n" + HashHeader + "\necho")]
+    [InlineData("file.sh", "#!/bin/sh\n# Comment\necho", "#!/bin/sh\n" + HashHeader + "# Comment\necho")]
+    [InlineData("file.sh", "#!/bin/sh\n" + OldHashHeader + "\necho", "#!/bin/sh\n" + HashHeader + "\necho")]
+    [InlineData("file.sh", "#!/bin/sh\n\n" + OldHashHeader + "\necho", "#!/bin/sh\n\n" + HashHeader + "\necho")]
+    [InlineData("file.sh", "#!/bin/sh", "#!/bin/sh\n" + HashHeader)]
+    [InlineData("file.py", "#!/usr/bin/python\npass", "#!/usr/bin/python\n" + HashHeader + "pass")]
+    [InlineData("file.fsx", "#!/bin/fsx\n()", "#!/bin/fsx\n" + SlashHeader + "()")]
+    [InlineData("file.fsx", "#!/bin/fsx\n\n" + OldSlashHeader + "()", "#!/bin/fsx\n\n" + SlashHeader + "()")]
+    // XML declaration:
+    [InlineData("file.svg", "<?xml version=\"1.0\"?>\n<svg/>", "<?xml version=\"1.0\"?>\n" + XmlHeader + "<svg/>")]
+    [InlineData("file.svg", "<?xml version=\"1.0\"?>\n" + OldXmlHeader + "<svg/>", "<?xml version=\"1.0\"?>\n" + XmlHeader + "<svg/>")]
+    [InlineData("file.csproj", "<?xml version=\"1.0\"?>\n\n" + OldXmlHeader + "<a/>", "<?xml version=\"1.0\"?>\n\n" + XmlHeader + "<a/>")]
+    [InlineData("file.xml", "<?xml version=\"1.0\"?><a/>", "<?xml version=\"1.0\"?>\n" + XmlHeader + "<a/>")]
+    [InlineData("file.xml", "<?xml\n  version=\"1.0\"\n?>\n<a/>", "<?xml\n  version=\"1.0\"\n?>\n" + XmlHeader + "<a/>")]
+    [InlineData("file.xml", "<?xml-stylesheet href=\"a\"?>\n<a/>", XmlHeader + "<?xml-stylesheet href=\"a\"?>\n<a/>")]
+    // YAML front matter:
+    [InlineData("file.md", FrontMatter + "text", FrontMatter + XmlHeader + "text")]
+    [InlineData("file.md", FrontMatter + "\ntext", FrontMatter + XmlHeader + "\ntext")]
+    [InlineData("file.md", "---\ntitle: x\n...\ntext", "---\ntitle: x\n...\n" + XmlHeader + "text")]
+    [InlineData("file.md", FrontMatter + OldXmlHeader + "\ntext", FrontMatter + XmlHeader + "\ntext")]
+    [InlineData("file.md", FrontMatter + "\n" + OldXmlHeader + "\ntext", FrontMatter + "\n" + XmlHeader + "\ntext")]
+    [InlineData("file.md", "---\n" + OldHashHeader + "\ntitle: x\n---\ntext", "---\n" + HashHeader + "\ntitle: x\n---\ntext")]
+    [InlineData("file.md", "---\nthematic break", XmlHeader + "---\nthematic break")]
+    // Parser directives:
+    [InlineData("Dockerfile", DockerDirectives + "FROM a", DockerDirectives + HashHeader + "FROM a")]
+    [InlineData("Dockerfile", DockerDirectives + "\n" + OldHashHeader + "FROM a", DockerDirectives + "\n" + HashHeader + "FROM a")]
+    [InlineData("Dockerfile", "# Comment\nFROM a", HashHeader + "# Comment\nFROM a")]
+    public Task PrologIsPreserved(string fileName, string initContent, string expectedContent) => DoWithTempDir(async dir =>
+    {
+        var entry = new ReuseFileEntry(dir / fileName, Licenses, Contributors);
+        await entry.Path.WriteAllTextAsync(initContent);
+
+        // The second update should find the header written by the first one.
+        for (var i = 0; i < 2; ++i)
+        {
+            await entry.UpdateFileContents();
+            Assert.Equal(expectedContent.TrimEnd(), (await entry.Path.ReadAllTextAsync()).TrimEnd());
+        }
+    });
+
+    [Fact]
+    public Task PrologWithWindowsLineEndingsIsPreserved() => DoTest(
+        "#!/bin/sh\r\n\r\n# SPDX-FileCopyrightText: None\r\n#\r\n# SPDX-License-Identifier: Apache-2.0\r\necho",
+        x => new ReuseFileEntry(x / "file.sh", Licenses, Contributors),
+        "#!/bin/sh\n\n" + HashHeader + "echo");
+
     private class TestCommenter : ICommenter
     {
         public string GenerateHeader(

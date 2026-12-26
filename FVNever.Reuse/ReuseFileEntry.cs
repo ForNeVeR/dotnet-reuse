@@ -105,10 +105,15 @@ public record ReuseFileEntry(
     ///     The same applies to the text file types for which a comment header is impossible or impractical:
     ///     <c>.json</c> and <c>.slnx</c>.
     /// </para>
+    /// <para>
+    ///     If the beginning of the file has a special meaning (a shebang, an XML declaration, a YAML front matter in a
+    ///     Markdown file, or parser directives in a Dockerfile), it is kept in place, and the headers are put after it.
+    /// </para>
     /// </summary>
     /// <param name="commenter">
     /// The commenter used to write the metadata into the file itself, for any type of text file. If not passed, it is
-    /// chosen by the file type. Has no effect on binary files.
+    /// chosen by the file type. Has no effect on binary files. A custom commenter is responsible for the whole file
+    /// contents, including the beginning of the file with a special meaning.
     /// </param>
     /// <remarks>
     /// <para>
@@ -191,13 +196,15 @@ public record ReuseFileEntry(
         IEnumerable<CopyrightNotice> copyrightNotices,
         ICommenter commenter)
     {
-        var header = commenter.GenerateHeader(copyrightNotices, licenseIdentifiers);
         if (!path.Exists())
         {
-            return header;
+            return commenter.GenerateHeader(copyrightNotices, licenseIdentifiers);
         }
+
         var currentContent = await path.ReadAllTextAsync();
-        return header + commenter.RemoveHeader(currentContent);
+        return commenter is CommenterBase builtInCommenter
+            ? builtInCommenter.UpdateHeader(currentContent, copyrightNotices, licenseIdentifiers)
+            : commenter.GenerateHeader(copyrightNotices, licenseIdentifiers) + commenter.RemoveHeader(currentContent);
     }
 
     // REUSE-IgnoreEnd

@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: MIT
 
+using System.Text.RegularExpressions;
 using TruePath;
 
 namespace FVNever.Reuse.Commenters;
@@ -22,7 +23,7 @@ internal static class DefaultCommenters
 
     public static ICommenter Guess(LocalPath path)
     {
-        if (path.FileName == "Dockerfile") return new HashCommenter();
+        if (path.FileName == "Dockerfile") return new DockerfileCommenter();
 
         return path.GetExtensionWithoutDot() switch
         {
@@ -30,7 +31,7 @@ internal static class DefaultCommenters
             "cs" => new CPlusPlusStyleCommenter(),
             "csproj" => new XmlCommenter(),
             "css" => new CStyleCommenter(),
-            "dockerfile" => new HashCommenter(),
+            "dockerfile" => new DockerfileCommenter(),
             "dockerignore" => new HashCommenter(),
             "editorconfig" => new HashCommenter(),
             "env" => new HashCommenter(),
@@ -41,7 +42,7 @@ internal static class DefaultCommenters
             "gitignore" => new HashCommenter(),
             "html" => new XmlCommenter(),
             "js" => new CPlusPlusStyleCommenter(),
-            "md" => new XmlCommenter(),
+            "md" => new MarkdownCommenter(),
             "plugins" => new HashCommenter(), // https://www.playframework.com/documentation/2.3.4/ScalaPlugins
             "properties" => new HashCommenter(),
             "props" => new XmlCommenter(),
@@ -68,6 +69,74 @@ internal abstract class CommenterBase : ICommenter
     protected virtual string? CommentStartLine => null;
     protected abstract string LinePrefix { get; }
     protected virtual string? CommentEndLine => null;
+
+    /// <summary>
+    /// Returns the length of the prolog: the beginning of the file that has a special meaning, and thus has to stay
+    /// before the header.
+    /// </summary>
+    protected virtual int GetPrologLength(string content) => 0;
+
+    /// <summary>Replaces the existing header, if any, preserving the file's prolog.</summary>
+    public virtual string UpdateHeader(
+        string currentContent,
+        IEnumerable<CopyrightNotice> copyrightNotices,
+        IEnumerable<string> licenseIdentifiers)
+    {
+        var position = GetPrologLength(currentContent);
+        if (position > 0) position = FindHeader(currentContent, position) ?? position;
+        return UpdateHeaderAt(currentContent, position, copyrightNotices, licenseIdentifiers);
+    }
+
+    /// <summary>
+    /// Writes the header at the <paramref name="position"/>, replacing the existing header, if there's any at this
+    /// position.
+    /// </summary>
+    public string UpdateHeaderAt(
+        string currentContent,
+        int position,
+        IEnumerable<CopyrightNotice> copyrightNotices,
+        IEnumerable<string> licenseIdentifiers)
+    {
+        var prolog = currentContent[..position];
+        if (prolog != "" && !prolog.EndsWith('\n')) prolog += "\n";
+        return prolog
+               + GenerateHeader(copyrightNotices, licenseIdentifiers)
+               + RemoveHeader(currentContent[position..]);
+    }
+
+    /// <summary>
+    /// Finds an existing header that is separated from the <paramref name="start"/> position by nothing but empty
+    /// lines.
+    /// </summary>
+    /// <returns>The position of the header's first line, or <c>null</c> if there's no header.</returns>
+    public int? FindHeader(string content, int start)
+    {
+        int? headerStart = null;
+        var emptyCommentLine = LinePrefix.TrimEnd();
+        for (var position = start; position < content.Length; position = GetNextLineStart(content, position))
+        {
+            var line = content[position..GetNextLineStart(content, position)].TrimEnd();
+            if (headerStart == null && line == "") continue;
+
+            headerStart ??= position;
+            if (IsMetadataLine(line)) return line.StartsWith(emptyCommentLine, StringComparison.Ordinal) ? headerStart : null;
+            if (line != emptyCommentLine && line != CommentStartLine) return null;
+        }
+
+        return null;
+    }
+
+    protected static int GetNextLineStart(string content, int position)
+    {
+        var newLine = content.IndexOf('\n', position);
+        return newLine == -1 ? content.Length : newLine + 1;
+    }
+
+    protected static int GetShebangLength(string content) =>
+        content.StartsWith("#!", StringComparison.Ordinal) ? GetNextLineStart(content, 0) : 0;
+
+    private static bool IsMetadataLine(string line) =>
+        CopyrightNotice.ContainsCopyrightNotice(line) || line.Contains("SPDX-License-Identifier:");
 
     public string GenerateHeader(
         IEnumerable<CopyrightNotice> copyrightNotices,
@@ -118,8 +187,7 @@ internal abstract class CommenterBase : ICommenter
             {
                 if (!blockEnded)
                 {
-                    if (CopyrightNotice.ContainsCopyrightNotice(line)
-                        || line.Contains("SPDX-License-Identifier:"))
+                    if (IsMetadataLine(line))
                     {
                         spaceBuffer.Clear();
                         continue;
@@ -159,11 +227,35 @@ internal class PlainTextCommenter : CommenterBase
 internal class CPlusPlusStyleCommenter : CommenterBase
 {
     protected override string LinePrefix => "// ";
+    protected override int GetPrologLength(string content) => GetShebangLength(content);
 }
 
 internal class HashCommenter : CommenterBase
 {
     protected override string LinePrefix => "# ";
+    protected override int GetPrologLength(string content) => GetShebangLength(content);
+}
+
+internal class DockerfileCommenter : HashCommenter
+{
+    // Docker only recognizes these directives before any other comment, see
+    // https://docs.docker.com/reference/dockerfile/#parser-directives
+    private static readonly Regex ParserDirective = new(
+        @"^#\s*(syntax|escape|check)\s*=",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    protected override int GetPrologLength(string content)
+    {
+        var position = base.GetPrologLength(content);
+        while (position < content.Length)
+        {
+            var nextLine = GetNextLineStart(content, position);
+            if (!ParserDirective.IsMatch(content[position..nextLine])) break;
+            position = nextLine;
+        }
+
+        return position;
+    }
 }
 
 internal class DoubleDashCommenter : CommenterBase
@@ -183,5 +275,58 @@ internal class XmlCommenter : CommenterBase
     protected override string CommentStartLine => "<!--";
     protected override string LinePrefix => "";
     protected override string CommentEndLine => "-->";
+
+    protected override int GetPrologLength(string content)
+    {
+        const string declarationStart = "<?xml";
+        const string declarationEnd = "?>";
+
+        // The whitespace check is to skip other processing instructions, such as <?xml-stylesheet ?>.
+        if (!content.StartsWith(declarationStart, StringComparison.Ordinal)
+            || content.Length == declarationStart.Length
+            || !char.IsWhiteSpace(content[declarationStart.Length])) return 0;
+
+        var end = content.IndexOf(declarationEnd, StringComparison.Ordinal);
+        if (end == -1) return 0;
+        end += declarationEnd.Length;
+
+        var nextLine = GetNextLineStart(content, end);
+        return string.IsNullOrWhiteSpace(content[end..nextLine]) ? nextLine : end;
+    }
+}
+
+internal class MarkdownCommenter : XmlCommenter
+{
+    public override string UpdateHeader(
+        string currentContent,
+        IEnumerable<CopyrightNotice> copyrightNotices,
+        IEnumerable<string> licenseIdentifiers)
+    {
+        // Some tools store the header in YAML comments at the start of the front matter. If so, update it there.
+        if (GetPrologLength(currentContent) > 0)
+        {
+            var yamlCommenter = new HashCommenter();
+            if (yamlCommenter.FindHeader(currentContent, GetNextLineStart(currentContent, 0)) is { } position)
+                return yamlCommenter.UpdateHeaderAt(currentContent, position, copyrightNotices, licenseIdentifiers);
+        }
+
+        return base.UpdateHeader(currentContent, copyrightNotices, licenseIdentifiers);
+    }
+
+    /// <summary>Returns the length of the YAML front matter, including the delimiters.</summary>
+    protected override int GetPrologLength(string content)
+    {
+        var position = GetNextLineStart(content, 0);
+        if (content[..position].TrimEnd() != "---") return 0;
+
+        while (position < content.Length)
+        {
+            var nextLine = GetNextLineStart(content, position);
+            if (content[position..nextLine].TrimEnd() is "---" or "...") return nextLine;
+            position = nextLine;
+        }
+
+        return 0; // no closing delimiter, so this is not a front matter
+    }
 }
 // REUSE-IgnoreEnd
