@@ -311,6 +311,32 @@ public class UpdateFileTests
     public Task HeaderIsRemovedFromXmlComment(string initContent, string expectedRest) =>
         DoTestWithTwoUpdates("file.xml", initContent, XmlHeader + expectedRest);
 
+    [Theory]
+    [InlineData("file.cs", "/* SPDX-License-Identifier: X */\nclass A;", SlashHeader + "class A;")]
+    [InlineData("file.cs", "/* Copyright 2020 X */ class A;", SlashHeader + "/* Copyright 2020 X */ class A;")]
+    public Task OneLineBlockCommentIsReplacedOnlyIfItIsTheWholeLine(string fileName, string initContent, string expectedContent) =>
+        DoTestWithTwoUpdates(fileName, initContent, expectedContent);
+
+    [Theory]
+    [InlineData("file.xml", "<!--", "-->")]
+    [InlineData("file.md", "<!--", "-->")]
+    [InlineData("file.css", "/*", "*/")]
+    public Task EntryReadFromOneLineCommentsIsWrittenBack(string fileName, string start, string end) => DoWithTempDir(async dir =>
+    {
+        var file = dir / fileName;
+        await file.WriteAllTextAsync(
+            $"{start} SPDX-FileCopyrightText: 2020 X {end}\n{start} SPDX-License-Identifier: MIT {end}\ncontent");
+
+        for (var i = 0; i < 3; ++i)
+        {
+            var entry = await ReuseFileEntry.ReadFromFile(file);
+            await entry!.UpdateFileContents();
+            Assert.Equal(
+                $"{start}\nSPDX-FileCopyrightText: 2020 X\n\nSPDX-License-Identifier: MIT\n{end}\ncontent",
+                await file.ReadAllTextAsync());
+        }
+    });
+
     private static Task DoTestWithTwoUpdates(
         string fileName,
         string initContent,
