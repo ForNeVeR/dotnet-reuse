@@ -124,6 +124,7 @@ internal abstract class CommenterBase : ICommenter
         RemoveHeader(content[start..].Split('\n'), out var hasHeader);
         return hasHeader ? start : null;
     }
+
     protected static int GetNextLineStart(string content, int position)
     {
         var newLine = content.IndexOf('\n', position);
@@ -132,6 +133,22 @@ internal abstract class CommenterBase : ICommenter
 
     protected static int GetShebangLength(string content) =>
         content.StartsWith("#!", StringComparison.Ordinal) ? GetNextLineStart(content, 0) : 0;
+
+    /// <summary>Whether the line is a comment. Only for the commenters that don't use comment blocks.</summary>
+    protected virtual bool IsCommentLine(string line) =>
+        line.StartsWith(LinePrefix.TrimEnd(), StringComparison.Ordinal);
+
+    /// <summary>
+    /// Values read from a one-line comment include its end marker, which would close the generated comment too early.
+    /// </summary>
+    // TODO[#25]: Drop this when the end markers are supported on read.
+    private string TrimCommentEnd(string value)
+    {
+        var trimmed = value.TrimEnd();
+        return CommentEndLine != null && trimmed.EndsWith(CommentEndLine, StringComparison.Ordinal)
+            ? trimmed[..^CommentEndLine.Length].TrimEnd()
+            : value;
+    }
 
     private static bool IsMetadataLine(string line) =>
         CopyrightNotice.ContainsCopyrightNotice(line) || line.Contains("SPDX-License-Identifier:");
@@ -151,7 +168,7 @@ internal abstract class CommenterBase : ICommenter
             {
                 hadCopyright = true;
                 if (!hadAnyLine && startLine != null) yield return startLine;
-                yield return $"{LinePrefix}SPDX-FileCopyrightText: {copyrightNotice.FullText}";
+                yield return $"{LinePrefix}SPDX-FileCopyrightText: {TrimCommentEnd(copyrightNotice.FullText)}";
                 hadAnyLine = true;
             }
 
@@ -160,7 +177,7 @@ internal abstract class CommenterBase : ICommenter
             foreach (var licenseIdentifier in licenseIdentifiers)
             {
                 if (!hadAnyLine && startLine != null) yield return startLine;
-                yield return $"{LinePrefix}SPDX-License-Identifier: {licenseIdentifier}";
+                yield return $"{LinePrefix}SPDX-License-Identifier: {TrimCommentEnd(licenseIdentifier)}";
                 hadAnyLine = true;
             }
 
@@ -189,7 +206,7 @@ internal abstract class CommenterBase : ICommenter
                              && CommentStartLine != null
                              && line.StartsWith(CommentStartLine, StringComparison.Ordinal);
             var isComment = CommentStartLine == null
-                ? line.StartsWith(LinePrefix.TrimEnd(), StringComparison.Ordinal)
+                ? IsCommentLine(line)
                 : isInsideBlock || opensBlock;
 
             var blockEnd = isComment && CommentEndLine != null
@@ -228,6 +245,7 @@ internal abstract class CommenterBase : ICommenter
         return [];
     }
 }
+
 internal class PlainTextCommenter : CommenterBase
 {
     protected override string LinePrefix => "";
@@ -237,6 +255,11 @@ internal class CPlusPlusStyleCommenter : CommenterBase
 {
     protected override string LinePrefix => "// ";
     protected override int GetPrologLength(string content) => GetShebangLength(content);
+
+    protected override bool IsCommentLine(string line) =>
+        base.IsCommentLine(line)
+        || (line.StartsWith("/*", StringComparison.Ordinal)
+            && line.IndexOf("*/", StringComparison.Ordinal) == line.Length - 2);
 }
 
 internal class HashCommenter : CommenterBase
@@ -303,6 +326,7 @@ internal class XmlCommenter : CommenterBase
 
     protected override int GetPrologLength(string content) => Declaration.Match(content).Length;
 }
+
 internal class MarkdownCommenter : XmlCommenter
 {
     public override string UpdateHeader(
