@@ -47,7 +47,7 @@ internal static class DefaultCommenters
             "properties" => new HashCommenter(),
             "props" => new XmlCommenter(),
             "ps1" => new HashCommenter(),
-            "py" => new HashCommenter(),
+            "py" => new PythonCommenter(),
             "sbt" => new CPlusPlusStyleCommenter(),
             "scala" => new CPlusPlusStyleCommenter(),
             "sh" => new HashCommenter(),
@@ -83,8 +83,11 @@ internal abstract class CommenterBase : ICommenter
         IEnumerable<string> licenseIdentifiers)
     {
         var position = GetPrologLength(currentContent);
-        if (position > 0) position = FindHeader(currentContent, position) ?? position;
-        return UpdateHeaderAt(currentContent, position, copyrightNotices, licenseIdentifiers);
+        return UpdateHeaderAt(
+            currentContent,
+            FindHeader(currentContent, position) ?? position,
+            copyrightNotices,
+            licenseIdentifiers);
     }
 
     /// <summary>
@@ -108,24 +111,19 @@ internal abstract class CommenterBase : ICommenter
     /// Finds an existing header that is separated from the <paramref name="start"/> position by nothing but empty
     /// lines.
     /// </summary>
-    /// <returns>The position of the header's first line, or <c>null</c> if there's no header.</returns>
+    /// <returns>The position after the empty lines, or <c>null</c> if there's no header.</returns>
     public int? FindHeader(string content, int start)
     {
-        int? headerStart = null;
-        var emptyCommentLine = LinePrefix.TrimEnd();
-        for (var position = start; position < content.Length; position = GetNextLineStart(content, position))
+        while (start < content.Length)
         {
-            var line = content[position..GetNextLineStart(content, position)].TrimEnd();
-            if (headerStart == null && line == "") continue;
-
-            headerStart ??= position;
-            if (IsMetadataLine(line)) return line.StartsWith(emptyCommentLine, StringComparison.Ordinal) ? headerStart : null;
-            if (line != emptyCommentLine && line != CommentStartLine) return null;
+            var nextLine = GetNextLineStart(content, start);
+            if (!string.IsNullOrWhiteSpace(content[start..nextLine])) break;
+            start = nextLine;
         }
 
-        return null;
+        RemoveHeader(content[start..].Split('\n'), out var hasHeader);
+        return hasHeader ? start : null;
     }
-
     protected static int GetNextLineStart(string content, int position)
     {
         var newLine = content.IndexOf('\n', position);
@@ -172,53 +170,64 @@ internal abstract class CommenterBase : ICommenter
 
     public string RemoveHeader(string currentContent)
     {
-        var lines = currentContent.Split('\n');
         var hadFinalNewLine = currentContent.EndsWith('\n');
-        return string.Join("\n", FilterLines()) + (hadFinalNewLine ? "\n" : "");
+        return string.Join("\n", RemoveHeader(currentContent.Split('\n'), out _)) + (hadFinalNewLine ? "\n" : "");
+    }
 
-        IEnumerable<string> FilterLines()
+    private List<string> RemoveHeader(string[] lines, out bool hasHeader)
+    {
+        hasHeader = false;
+
+        // Lines that belong to the header only if there's metadata after them:
+        var pendingLines = new List<string>();
+        var isInsideBlock = false;
+        var blockHasMetadata = false;
+        for (var i = 0; i < lines.Length; ++i)
         {
-            var startLine = CommentStartLine?.TrimEnd();
-            var endLine = CommentEndLine?.TrimEnd();
-            var spaceBuffer = new List<string>();
+            var line = lines[i].Trim();
+            var opensBlock = !isInsideBlock
+                             && CommentStartLine != null
+                             && line.StartsWith(CommentStartLine, StringComparison.Ordinal);
+            var isComment = CommentStartLine == null
+                ? line.StartsWith(LinePrefix.TrimEnd(), StringComparison.Ordinal)
+                : isInsideBlock || opensBlock;
 
-            var blockEnded = false;
-            foreach (var line in lines)
+            var blockEnd = isComment && CommentEndLine != null
+                ? line.IndexOf(CommentEndLine, StringComparison.Ordinal)
+                : -1;
+            var closesBlock = blockEnd != -1 && blockEnd + CommentEndLine!.Length == line.Length;
+            var hasContentAfterBlock = blockEnd != -1 && !closesBlock;
+
+            if (opensBlock) blockHasMetadata = false;
+
+            if (isComment && !hasContentAfterBlock && IsMetadataLine(line))
             {
-                if (!blockEnded)
-                {
-                    if (IsMetadataLine(line))
-                    {
-                        spaceBuffer.Clear();
-                        continue;
-                    }
-
-                    var trimmedLine = line.TrimEnd();
-                    if (trimmedLine == LinePrefix.TrimEnd())
-                    {
-                        spaceBuffer.Add(line);
-                        continue;
-                    }
-
-                    if ((startLine != null && trimmedLine == startLine)
-                        || (endLine != null && trimmedLine == endLine)) continue;
-
-                    // Otherwise, we encountered something not corresponding to the patterns, and thus the block ended.
-                    blockEnded = true;
-
-                    // Flush the space buffer, mostly to keep the newlines after the comment block:
-                    foreach (var space in spaceBuffer)
-                    {
-                        yield return space;
-                    }
-                }
-
-                yield return line;
+                hasHeader = true;
+                blockHasMetadata = true;
+                pendingLines.Clear();
             }
+            else if (blockHasMetadata && isInsideBlock && line == CommentEndLine)
+            {
+                pendingLines.Clear();
+            }
+            else if (line == LinePrefix.TrimEnd() || (opensBlock && line == CommentStartLine))
+            {
+                pendingLines.Add(lines[i]);
+            }
+            else
+            {
+                // This line doesn't belong to the header, and thus the header has ended. If it has ended in the middle
+                // of a comment block, then open the block again for the remaining text.
+                List<string> result = isInsideBlock && blockHasMetadata ? [CommentStartLine!] : [];
+                return [..result, ..pendingLines, ..lines[i..]];
+            }
+
+            isInsideBlock = (isInsideBlock || opensBlock) && !closesBlock;
         }
+
+        return [];
     }
 }
-
 internal class PlainTextCommenter : CommenterBase
 {
     protected override string LinePrefix => "";
@@ -236,12 +245,25 @@ internal class HashCommenter : CommenterBase
     protected override int GetPrologLength(string content) => GetShebangLength(content);
 }
 
+internal class PythonCommenter : HashCommenter
+{
+    // The encoding declaration only works on the first two lines, see https://peps.python.org/pep-0263/
+    private static readonly Regex EncodingDeclaration = new(@"^[ \t\f]*#.*?coding[:=][ \t]*[-_.a-zA-Z0-9]+");
+
+    protected override int GetPrologLength(string content)
+    {
+        var position = base.GetPrologLength(content);
+        var nextLine = GetNextLineStart(content, position);
+        return EncodingDeclaration.IsMatch(content[position..nextLine]) ? nextLine : position;
+    }
+}
+
 internal class DockerfileCommenter : HashCommenter
 {
     // Docker only recognizes these directives before any other comment, see
     // https://docs.docker.com/reference/dockerfile/#parser-directives
     private static readonly Regex ParserDirective = new(
-        @"^#\s*(syntax|escape|check)\s*=",
+        @"^\s*#\s*(syntax|escape|check)\s*=",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     protected override int GetPrologLength(string content)
@@ -276,25 +298,11 @@ internal class XmlCommenter : CommenterBase
     protected override string LinePrefix => "";
     protected override string CommentEndLine => "-->";
 
-    protected override int GetPrologLength(string content)
-    {
-        const string declarationStart = "<?xml";
-        const string declarationEnd = "?>";
+    // The whitespace after "xml" is to skip other processing instructions, such as <?xml-stylesheet ?>.
+    private static readonly Regex Declaration = new(@"\A<\?xml\s.*?\?>(\s*?\n)?", RegexOptions.Singleline);
 
-        // The whitespace check is to skip other processing instructions, such as <?xml-stylesheet ?>.
-        if (!content.StartsWith(declarationStart, StringComparison.Ordinal)
-            || content.Length == declarationStart.Length
-            || !char.IsWhiteSpace(content[declarationStart.Length])) return 0;
-
-        var end = content.IndexOf(declarationEnd, StringComparison.Ordinal);
-        if (end == -1) return 0;
-        end += declarationEnd.Length;
-
-        var nextLine = GetNextLineStart(content, end);
-        return string.IsNullOrWhiteSpace(content[end..nextLine]) ? nextLine : end;
-    }
+    protected override int GetPrologLength(string content) => Declaration.Match(content).Length;
 }
-
 internal class MarkdownCommenter : XmlCommenter
 {
     public override string UpdateHeader(

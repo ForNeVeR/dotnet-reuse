@@ -181,7 +181,7 @@ public class UpdateFileTests
     {
         var file = dir / fileName;
         var licenseFile = dir / $"{fileName}.license";
-        var bytes = "\uFEFF{}\r\n"u8.ToArray();
+        var bytes = "\uFEFF{}\r\n"u8.ToArray(); // BOM and CRLF, to make sure that the file is not rewritten
         await file.WriteAllBytesAsync(bytes);
         if (existingLicense != null)
             await licenseFile.WriteAllTextAsync(existingLicense);
@@ -219,6 +219,9 @@ public class UpdateFileTests
     private const string XmlHeader =
         "<!--\nSPDX-FileCopyrightText: Friedrich von Never <friedrich@fornever.me>\n\nSPDX-License-Identifier: MIT\n-->\n";
 
+    private const string CssHeader =
+        "/*\nSPDX-FileCopyrightText: Friedrich von Never <friedrich@fornever.me>\n\nSPDX-License-Identifier: MIT\n*/\n";
+
     private const string OldHashHeader = "# SPDX-FileCopyrightText: None\n#\n# SPDX-License-Identifier: Apache-2.0\n";
     private const string OldSlashHeader = "// SPDX-FileCopyrightText: None\n//\n// SPDX-License-Identifier: Apache-2.0\n";
     private const string OldXmlHeader = "<!--\nSPDX-FileCopyrightText: None\n\nSPDX-License-Identifier: Apache-2.0\n-->\n";
@@ -243,7 +246,6 @@ public class UpdateFileTests
     [InlineData("file.csproj", "<?xml version=\"1.0\"?>\n\n" + OldXmlHeader + "<a/>", "<?xml version=\"1.0\"?>\n\n" + XmlHeader + "<a/>")]
     [InlineData("file.xml", "<?xml version=\"1.0\"?><a/>", "<?xml version=\"1.0\"?>\n" + XmlHeader + "<a/>")]
     [InlineData("file.xml", "<?xml\n  version=\"1.0\"\n?>\n<a/>", "<?xml\n  version=\"1.0\"\n?>\n" + XmlHeader + "<a/>")]
-    [InlineData("file.xml", "<?xml-stylesheet href=\"a\"?>\n<a/>", XmlHeader + "<?xml-stylesheet href=\"a\"?>\n<a/>")]
     // YAML front matter:
     [InlineData("file.md", FrontMatter + "text", FrontMatter + XmlHeader + "text")]
     [InlineData("file.md", FrontMatter + "\ntext", FrontMatter + XmlHeader + "\ntext")]
@@ -251,12 +253,68 @@ public class UpdateFileTests
     [InlineData("file.md", FrontMatter + OldXmlHeader + "\ntext", FrontMatter + XmlHeader + "\ntext")]
     [InlineData("file.md", FrontMatter + "\n" + OldXmlHeader + "\ntext", FrontMatter + "\n" + XmlHeader + "\ntext")]
     [InlineData("file.md", "---\n" + OldHashHeader + "\ntitle: x\n---\ntext", "---\n" + HashHeader + "\ntitle: x\n---\ntext")]
-    [InlineData("file.md", "---\nthematic break", XmlHeader + "---\nthematic break")]
     // Parser directives:
     [InlineData("Dockerfile", DockerDirectives + "FROM a", DockerDirectives + HashHeader + "FROM a")]
     [InlineData("Dockerfile", DockerDirectives + "\n" + OldHashHeader + "FROM a", DockerDirectives + "\n" + HashHeader + "FROM a")]
-    [InlineData("Dockerfile", "# Comment\nFROM a", HashHeader + "# Comment\nFROM a")]
-    public Task PrologIsPreserved(string fileName, string initContent, string expectedContent) => DoWithTempDir(async dir =>
+    [InlineData("Dockerfile", "# check=skip=all\nFROM a", "# check=skip=all\n" + HashHeader + "FROM a")]
+    [InlineData("Dockerfile", "#!/bin/x\n# syntax=a\nFROM a", "#!/bin/x\n# syntax=a\n" + HashHeader + "FROM a")]
+    // Python encoding declaration:
+    [InlineData("file.py", "# -*- coding: utf-8 -*-\npass", "# -*- coding: utf-8 -*-\n" + HashHeader + "pass")]
+    [InlineData("file.py", "#!/bin/py\n# coding=utf-8\n" + OldHashHeader + "pass", "#!/bin/py\n# coding=utf-8\n" + HashHeader + "pass")]
+    // Windows line endings:
+    [InlineData("file.sh", "#!/bin/sh\r\n\r\n# SPDX-License-Identifier: X\r\necho", "#!/bin/sh\r\n\r\n" + HashHeader + "echo")]
+    [InlineData("file.xml", "<?xml version=\"1.0\"?>\r\n<a/>", "<?xml version=\"1.0\"?>\r\n" + XmlHeader + "<a/>")]
+    [InlineData("file.md", "---\r\ntitle: x\r\n---\r\ntext", "---\r\ntitle: x\r\n---\r\n" + XmlHeader + "text")]
+    public Task PrologIsPreserved(string fileName, string initContent, string expectedContent) =>
+        DoTestWithTwoUpdates(fileName, initContent, expectedContent);
+
+    [Theory]
+    [InlineData("file.xml", "<?xml-stylesheet href=\"a\"?>\n<a/>")]
+    [InlineData("file.xml", "<?xml")]
+    [InlineData("file.xml", "<?xml version=\"1.0\"\n<a/>")]
+    [InlineData("file.md", "---\nthematic break")]
+    [InlineData("file.md", "Title\n# SPDX-License-Identifier: explained\ntext")]
+    [InlineData("Dockerfile", "# Comment\nFROM a")]
+    public Task HeaderIsPutFirstIfThereIsNoProlog(string fileName, string content) =>
+        DoTestWithTwoUpdates(fileName, content, (fileName == "Dockerfile" ? HashHeader : XmlHeader) + content);
+
+    [Theory]
+    // Copyright mentioned outside of comments:
+    [InlineData("file.sh", "", "echo \"Copyright 2020 X\"\necho", HashHeader)]
+    [InlineData("file.sh", "#!/bin/sh\n", "echo \"Copyright 2020 X\"\necho", HashHeader)]
+    [InlineData("file.sh", "#!/bin/sh\n", "\necho 'SPDX-License-Identifier: X'", HashHeader)]
+    [InlineData("file.js", "#!/bin/js\n", "console.log('Copyright 2020 X')", SlashHeader)]
+    [InlineData("file.svg", "", "<svg><desc>© X</desc></svg>", XmlHeader)]
+    [InlineData("file.svg", "<?xml version=\"1.0\"?>\n", "<svg><desc>© X</desc></svg>", XmlHeader)]
+    [InlineData("file.svg", "<?xml version=\"1.0\"?>\n", "<!-- © X --><svg/><!-- end -->", XmlHeader)]
+    [InlineData("file.md", FrontMatter, "\n# Copyright policy\ntext", XmlHeader)]
+    [InlineData("file.md", "---\nfooter: © X\n---\n", "text", XmlHeader)]
+    [InlineData("file.md", "---\n", "footer: © X\n---\ntext", HashHeader, OldHashHeader)]
+    // Unrelated comments:
+    [InlineData("file.xml", "", "<!--\nComment\n-->\n<a/>", XmlHeader)]
+    [InlineData("file.xml", "", "<!--\nComment\n-->\n<a/>", XmlHeader, OldXmlHeader)]
+    [InlineData("file.xml", "<?xml version=\"1.0\"?>\n", "<!--\nComment\n-->\n<a/>", XmlHeader)]
+    [InlineData("file.css", "", "/*\nComment\n*/\na {}", CssHeader)]
+    public Task UnrelatedContentIsPreserved(
+        string fileName,
+        string prolog,
+        string content,
+        string header,
+        string oldHeader = "") =>
+        DoTestWithTwoUpdates(fileName, prolog + oldHeader + content, prolog + header + content);
+
+    [Theory]
+    [InlineData("<!-- SPDX-License-Identifier: X -->\n<a/>", "<a/>")]
+    [InlineData("<!-- SPDX-FileCopyrightText: X\nSPDX-License-Identifier: X -->\n<a/>", "<a/>")]
+    [InlineData("<!--\nSPDX-License-Identifier: X\n\nText\n-->\n<a/>", "<!--\n\nText\n-->\n<a/>")]
+    [InlineData("<!-- Copyright 2020 X\nText -->\n<a/>", "<!--\nText -->\n<a/>")]
+    public Task HeaderIsRemovedFromXmlComment(string initContent, string expectedRest) =>
+        DoTestWithTwoUpdates("file.xml", initContent, XmlHeader + expectedRest);
+
+    private static Task DoTestWithTwoUpdates(
+        string fileName,
+        string initContent,
+        string expectedContent) => DoWithTempDir(async dir =>
     {
         var entry = new ReuseFileEntry(dir / fileName, Licenses, Contributors);
         await entry.Path.WriteAllTextAsync(initContent);
@@ -268,12 +326,6 @@ public class UpdateFileTests
             Assert.Equal(expectedContent.TrimEnd(), (await entry.Path.ReadAllTextAsync()).TrimEnd());
         }
     });
-
-    [Fact]
-    public Task PrologWithWindowsLineEndingsIsPreserved() => DoTest(
-        "#!/bin/sh\r\n\r\n# SPDX-FileCopyrightText: None\r\n#\r\n# SPDX-License-Identifier: Apache-2.0\r\necho",
-        x => new ReuseFileEntry(x / "file.sh", Licenses, Contributors),
-        "#!/bin/sh\n\n" + HashHeader + "echo");
 
     private class TestCommenter : ICommenter
     {
