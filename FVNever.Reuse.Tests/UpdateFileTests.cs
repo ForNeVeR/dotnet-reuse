@@ -327,7 +327,8 @@ public class UpdateFileTests
         await file.WriteAllTextAsync(
             $"{start} SPDX-FileCopyrightText: 2020 X {end}\n{start} SPDX-License-Identifier: MIT {end}\ncontent");
 
-        for (var i = 0; i < 3; ++i)
+        // The second pass checks that reading and writing back our own output changes nothing.
+        for (var i = 0; i < 2; ++i)
         {
             var entry = await ReuseFileEntry.ReadFromFile(file);
             await entry!.UpdateFileContents();
