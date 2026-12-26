@@ -71,8 +71,8 @@ internal abstract class CommenterBase : ICommenter
     protected virtual string? CommentEndLine => null;
 
     /// <summary>
-    /// Returns the length of the prolog: the beginning of the file that has a special meaning, and thus has to stay
-    /// before the header.
+    /// Returns the length of the prolog, in characters: the beginning of the file that has a special meaning, and thus
+    /// has to stay before the header.
     /// </summary>
     protected virtual int GetPrologLength(string content) => 0;
 
