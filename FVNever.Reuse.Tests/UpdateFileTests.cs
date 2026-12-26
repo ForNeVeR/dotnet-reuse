@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 using System.Collections.Immutable;
+using FVNever.Reuse.Commenters;
 using TruePath;
 using TruePath.SystemIo;
 
@@ -170,6 +171,55 @@ public class UpdateFileTests
             expectedLicense.ReplaceLineEndings("\n").TrimEnd(),
             actualLicenseContent.ReplaceLineEndings("\n").TrimEnd());
     });
+
+    [Theory]
+    [InlineData("file.json", null)]
+    [InlineData("file.slnx", null)]
+    [InlineData("file.json", "SPDX-FileCopyrightText: None\n\nSPDX-License-Identifier: Apache-2.0\n")]
+    [InlineData("file.slnx", "SPDX-FileCopyrightText: None\n\nSPDX-License-Identifier: Apache-2.0\n")]
+    public Task UpdateFileWithLicenseFile(string fileName, string? existingLicense) => DoWithTempDir(async dir =>
+    {
+        var file = dir / fileName;
+        var licenseFile = dir / $"{fileName}.license";
+        var bytes = "\uFEFF{}\r\n"u8.ToArray();
+        await file.WriteAllBytesAsync(bytes);
+        if (existingLicense != null)
+            await licenseFile.WriteAllTextAsync(existingLicense);
+
+        await new ReuseFileEntry(file, Licenses, Contributors).UpdateFileContents();
+
+        Assert.Equal(bytes, await file.ReadAllBytesAsync());
+        Assert.Equal(
+            """
+            SPDX-FileCopyrightText: Friedrich von Never <friedrich@fornever.me>
+
+            SPDX-License-Identifier: MIT
+            """.ReplaceLineEndings("\n"),
+            (await licenseFile.ReadAllTextAsync()).TrimEnd());
+    });
+
+    [Theory]
+    [InlineData("file.json")]
+    [InlineData("file.slnx")]
+    public Task ExplicitCommenterTakesPriorityOverLicenseFile(string fileName) => DoWithTempDir(async dir =>
+    {
+        var file = dir / fileName;
+        await file.WriteAllTextAsync("content");
+
+        await new ReuseFileEntry(file, Licenses, Contributors).UpdateFileContents(new TestCommenter());
+
+        Assert.Equal("header\ncontent", await file.ReadAllTextAsync());
+        Assert.False((dir / $"{fileName}.license").ExistsFile());
+    });
+
+    private class TestCommenter : ICommenter
+    {
+        public string GenerateHeader(
+            IEnumerable<CopyrightNotice> copyrightNotices,
+            IEnumerable<string> licenseIdentifiers) => "header\n";
+
+        public string RemoveHeader(string currentContent) => currentContent;
+    }
 
     private static Task DoTest(
         string initContent,
