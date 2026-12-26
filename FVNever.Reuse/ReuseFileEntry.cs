@@ -106,14 +106,16 @@ public record ReuseFileEntry(
     ///     <c>.json</c> and <c>.slnx</c>.
     /// </para>
     /// <para>
-    ///     If the beginning of the file has a special meaning (a shebang, an XML declaration, a YAML front matter in a
-    ///     Markdown file, or parser directives in a Dockerfile), it is kept in place, and the headers are put after it.
+    ///     If the beginning of the file has a special meaning (a shebang, an XML declaration, YAML front matter in a
+    ///     Markdown file, an encoding declaration in a Python file, or parser directives in a Dockerfile), it is kept in
+    ///     place, and the headers are put after it. If a Markdown file already has the headers in the comments at the
+    ///     start of its front matter, they are updated there.
     /// </para>
     /// </summary>
     /// <param name="commenter">
     /// The commenter used to write the metadata into the file itself, for any type of text file. If not passed, it is
-    /// chosen by the file type. Has no effect on binary files. A custom commenter is responsible for the whole file
-    /// contents, including the beginning of the file with a special meaning.
+    /// chosen by the file type. Has no effect on binary files. Note that the header from a custom commenter is always
+    /// put at the very beginning of the file, even before a shebang, an XML declaration, etc.
     /// </param>
     /// <remarks>
     /// <para>
