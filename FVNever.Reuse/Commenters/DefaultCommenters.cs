@@ -11,26 +11,41 @@ internal static class DefaultCommenters
 {
     public static ICommenter Guess(LocalPath path)
     {
+        if (path.FileName == "Dockerfile") return new HashCommenter();
+
         return path.GetExtensionWithoutDot() switch
         {
             "conf" => new HashCommenter(),
             "cs" => new CPlusPlusStyleCommenter(),
+            "csproj" => new XmlCommenter(),
             "css" => new CStyleCommenter(),
             "dockerfile" => new HashCommenter(),
             "dockerignore" => new HashCommenter(),
             "editorconfig" => new HashCommenter(),
             "env" => new HashCommenter(),
+            "fs" => new CPlusPlusStyleCommenter(),
+            "fsi" => new CPlusPlusStyleCommenter(),
+            "fsproj" => new XmlCommenter(),
+            "fsx" => new CPlusPlusStyleCommenter(),
             "gitignore" => new HashCommenter(),
             "html" => new XmlCommenter(),
+            "js" => new CPlusPlusStyleCommenter(),
             "md" => new XmlCommenter(),
             "plugins" => new HashCommenter(), // https://www.playframework.com/documentation/2.3.4/ScalaPlugins
             "properties" => new HashCommenter(),
+            "props" => new XmlCommenter(),
             "ps1" => new HashCommenter(),
+            "py" => new HashCommenter(),
             "sbt" => new CPlusPlusStyleCommenter(),
             "scala" => new CPlusPlusStyleCommenter(),
+            "sh" => new HashCommenter(),
             "sql" => new DoubleDashCommenter(),
             "svg" => new XmlCommenter(),
+            "targets" => new XmlCommenter(),
+            "toml" => new HashCommenter(),
+            "ts" => new CPlusPlusStyleCommenter(),
             "xml" => new XmlCommenter(),
+            "yaml" => new HashCommenter(),
             "yml" => new HashCommenter(),
             _ => new PlainTextCommenter()
         };
