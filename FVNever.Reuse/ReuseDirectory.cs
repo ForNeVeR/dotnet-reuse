@@ -33,6 +33,10 @@ public static class ReuseDirectory
     /// </exception>
     /// <remarks>
     /// <para>
+    ///     If a file has an adjacent <c>.license</c> file, the contents of the original file are ignored, as required by
+    ///     the <a href="https://reuse.software/spec-3.3/#order-of-precedence">REUSE order of precedence</a>.
+    /// </para>
+    /// <para>
     ///     <c>REUSE.toml</c> files are read from any directory level (except the ones ignored by VCS), and the
     ///     licensing information from them is combined with the information from the files according to the
     ///     <c>precedence</c> rules from <a href="https://reuse.software/spec-3.3/#reusetoml">the specification</a>.
@@ -70,10 +74,11 @@ public static class ReuseDirectory
 
     private static async Task<ReuseFileEntry?> ReadLocalEntry(AbsolutePath file)
     {
-        var entry = await ReuseFileEntry.ReadFromFile(file).ConfigureAwait(false);
-        if (entry != null)
-            return entry;
-        entry = await ReuseFileEntry.ReadFromFile(new AbsolutePath(file.Value + ".license")).ConfigureAwait(false);
+        var licenseFile = ReuseFileEntry.GetLicenseFilePath(file);
+        if (!licenseFile.ExistsFile())
+            return await ReuseFileEntry.ReadFromFile(file).ConfigureAwait(false);
+
+        var entry = await ReuseFileEntry.ReadFromFile(licenseFile).ConfigureAwait(false);
         return entry == null ? null : entry with { Path = file };
     }
 

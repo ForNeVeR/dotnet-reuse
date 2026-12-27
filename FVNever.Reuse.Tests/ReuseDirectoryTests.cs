@@ -11,6 +11,33 @@ namespace FVNever.Reuse.Tests;
 public class ReuseDirectoryTests
 {
     [Fact]
+    public Task LicenseFileTakesPrecedenceOverInlineHeader() => DoWithTempDir(async dir =>
+    {
+        await WriteFile(dir, "file.cs", """
+            // SPDX-FileCopyrightText: 2026 Header Holder
+            // SPDX-License-Identifier: Apache-2.0
+            """);
+        await WriteFile(dir, "file.cs.license", """
+            SPDX-FileCopyrightText: 2026 Sidecar Holder
+            SPDX-License-Identifier: MIT
+            """);
+
+        var entries = await ReadEntries(dir);
+
+        Assert.Single(entries);
+        AssertEntry(entries["file.cs"], ["MIT"], ["2026 Sidecar Holder"]);
+    });
+
+    [Fact]
+    public Task EmptyLicenseFileStillHidesInlineHeader() => DoWithTempDir(async dir =>
+    {
+        await WriteFile(dir, "file.cs", "// SPDX-License-Identifier: Apache-2.0\n");
+        await WriteFile(dir, "file.cs.license", "");
+
+        Assert.Empty(await ReadEntries(dir));
+    });
+
+    [Fact]
     public Task ReuseTomlFilesAreApplied() => DoWithTempDir(async dir =>
     {
         await WriteFile(dir, "REUSE.toml", """
