@@ -20,6 +20,7 @@ public class UpdateFileTests
     [Theory]
     [InlineData("link.cs", "link.cs")]
     [InlineData("link.json", "link.json")]
+    [InlineData("data.cs", "data.cs.license")]
     [InlineData("data.json", "data.json.license")]
     public Task RefuseUpdateThroughLink(string fileName, string linkName) => DoWithTempDir(async dir =>
     {
@@ -196,6 +197,8 @@ public class UpdateFileTests
     [InlineData("file.slnx", null)]
     [InlineData("file.json", "SPDX-FileCopyrightText: None\n\nSPDX-License-Identifier: Apache-2.0\n")]
     [InlineData("file.slnx", "SPDX-FileCopyrightText: None\n\nSPDX-License-Identifier: Apache-2.0\n")]
+    [InlineData("file.cs", "SPDX-License-Identifier: Apache-2.0\n")]
+    [InlineData("Dockerfile", "")]
     public Task UpdateFileWithLicenseFile(string fileName, string? existingLicense) => DoWithTempDir(async dir =>
     {
         var file = dir / fileName;
@@ -220,7 +223,7 @@ public class UpdateFileTests
     [Theory]
     [InlineData("file.json")]
     [InlineData("file.slnx")]
-    public Task ExplicitCommenterTakesPriorityOverLicenseFile(string fileName) => DoWithTempDir(async dir =>
+    public Task ExplicitCommenterTakesPriorityOverFileType(string fileName) => DoWithTempDir(async dir =>
     {
         var file = dir / fileName;
         await file.WriteAllTextAsync("content");
@@ -229,6 +232,20 @@ public class UpdateFileTests
 
         Assert.Equal("header\ncontent", await file.ReadAllTextAsync());
         Assert.False((dir / $"{fileName}.license").ExistsFile());
+    });
+
+    [Fact]
+    public Task ExistingLicenseFileTakesPriorityOverExplicitCommenter() => DoWithTempDir(async dir =>
+    {
+        var file = dir / "file.cs";
+        await file.WriteAllTextAsync(OldSlashHeader + "class A;");
+        await (dir / "file.cs.license").WriteAllTextAsync("SPDX-License-Identifier: Apache-2.0\n");
+        var entry = new ReuseFileEntry(file, Licenses, Contributors);
+
+        await entry.UpdateFileContents(new TestCommenter());
+
+        Assert.Equal(OldSlashHeader + "class A;", await file.ReadAllTextAsync());
+        Assert.Equal(entry, Assert.Single(await ReuseDirectory.ReadEntries(dir)));
     });
 
     private const string HashHeader =
