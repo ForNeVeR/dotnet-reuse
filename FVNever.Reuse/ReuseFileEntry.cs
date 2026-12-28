@@ -24,7 +24,7 @@ public record ReuseFileEntry(
     /// <remarks>Note it doesn't look into DEP5 or <c>.license</c> file.</remarks>
     internal static async Task<ReuseFileEntry?> ReadFromFile(AbsolutePath file)
     {
-        if (!File.Exists(file.Value))
+        if (!File.Exists(file.Value) || new FileInfo(file.Value).LinkTarget != null)
             return null;
 
         using var stream = File.OpenText(file.Value);
@@ -128,8 +128,10 @@ public record ReuseFileEntry(
     ///     existing data in the file, but will require manual review of the changes applied.
     /// </para>
     /// </remarks>
+    /// <exception cref="IOException">The file or the destination license file is a symbolic link.</exception>
     public async Task UpdateFileContents(ICommenter? commenter = null)
     {
+        RejectLink(Path);
         if (await IsBinaryFile() || (commenter is null && DefaultCommenters.ShouldUseLicenseFile(Path)))
         {
             if (Path.GetExtensionWithoutDot() == "license")
@@ -139,6 +141,7 @@ public record ReuseFileEntry(
             }
 
             var licenseFile = Path.WithExtension($"{Path.GetExtensionWithDot()}.license");
+            RejectLink(licenseFile);
             await UpdateFileContents(
                 licenseFile,
                 LicenseIdentifiers,
@@ -173,6 +176,12 @@ public record ReuseFileEntry(
         }
 
         return new ReuseCombinedEntry([..licenses], [..copyrights]);
+    }
+
+    private static void RejectLink(AbsolutePath path)
+    {
+        if (new FileInfo(path.Value).LinkTarget != null)
+            throw new IOException($"Cannot update metadata through symbolic link \"{path}\".");
     }
 
     private async Task<bool> IsBinaryFile()

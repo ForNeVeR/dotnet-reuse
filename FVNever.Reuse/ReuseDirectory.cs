@@ -8,7 +8,6 @@ using FVNever.Reuse.ReuseToml;
 using GitignoreParserNet;
 using Microsoft.Extensions.FileSystemGlobbing;
 using TruePath;
-using TruePath.SystemIo;
 
 namespace FVNever.Reuse;
 
@@ -20,6 +19,7 @@ public static class ReuseDirectory
 {
     /// <summary>
     /// Reads all REUSE entries discoverable within the specified directory.
+    /// Symbolic links and empty files are not covered. Linked directories are not traversed.
     /// </summary>
     /// <param name="directory">Absolute path to the base directory to scan.</param>
     /// <returns>
@@ -49,13 +49,14 @@ public static class ReuseDirectory
     {
         var allFiles = await EnumerateFiles(directory).ConfigureAwait(false);
         var reuseToml = await ReadReuseTomlFiles(allFiles).ConfigureAwait(false);
-        var dep5Path = GetDep5Path(directory);
-        if (!reuseToml.IsEmpty && dep5Path.ExistsFile())
+        var dep5Path = directory / ".reuse/dep5";
+        var hasDep5 = allFiles.Contains(dep5Path);
+        if (!reuseToml.IsEmpty && hasDep5)
             throw new Exception(
                 $"Both \"{dep5Path}\" and {ReuseTomlFile.FileName} files are present in directory \"{directory}\". " +
                 "According to the REUSE specification, they must not be used simultaneously.");
 
-        var dep5 = await ReadDep5File(directory).ConfigureAwait(false);
+        var dep5 = hasDep5 ? await ReadDep5File(dep5Path).ConfigureAwait(false) : [];
         // According to the spec, REUSE.toml files are not Covered Files, so they are not listed.
         var coveredFiles = allFiles.Where(file => file.FileName != ReuseTomlFile.FileName);
         var results = await Task.WhenAll(coveredFiles.Select(async file =>
@@ -81,26 +82,26 @@ public static class ReuseDirectory
     {
         await Task.Yield();
 
-        IEnumerable<AbsolutePath> allFiles;
-
-        var gitIgnorePath = directory / ".gitignore";
-        if (!File.Exists(gitIgnorePath.Value))
+        // Use the same traversal with or without .gitignore. GitignoreParser.Parse
+        // does its own recursive walk, including linked directories.
+        var options = new EnumerationOptions
         {
-            allFiles = Directory.EnumerateFiles(directory.Value, "*", SearchOption.AllDirectories)
-                .Select(x => new AbsolutePath(x));
-        }
-        else // TODO[#19]: Support nested .gitignore files on parent/child levels
-        {
-            // TODO[#20]: Currently, this could filter out files that are in .gitignore but are explicitly added.
-            var (accepted, _) = GitignoreParser.Parse(gitIgnorePath.Value, Encoding.UTF8);
-            allFiles = accepted
-                .Where(x => !x.EndsWith("/"))
-                .Select(x => directory / x)
-                .Where(x => File.Exists(x.Value));
-        }
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = false
+        };
+        // TODO[#19]: Support nested .gitignore files on parent/child levels
+        // TODO[#20]: Files explicitly added to Git may still match .gitignore.
+        var gitIgnore = new FileInfo((directory / ".gitignore").Value);
+        var parser = gitIgnore.Exists && gitIgnore.LinkTarget == null
+            ? new GitignoreParser(gitIgnore.FullName, Encoding.UTF8)
+            : null;
 
         var gitDirectory = directory / ".git";
-        return allFiles
+        return new DirectoryInfo(directory.Value).EnumerateFiles("*", options)
+            .Where(file => file.Length != 0)
+            .Where(file => parser == null || parser.Accepts(Path.GetRelativePath(directory.Value, file.FullName)))
+            .Select(file => new AbsolutePath(file.FullName))
             .Where(file => !new LocalPath(gitDirectory).IsPrefixOf(file)
                            && !file.FileName.EndsWith(".license")
                            && file.FileName != "LICENSE.txt"
@@ -119,14 +120,8 @@ public static class ReuseDirectory
         return new NestedReuseToml(tomlFiles);
     }
 
-    private static AbsolutePath GetDep5Path(AbsolutePath directory) => directory / ".reuse/dep5";
-
-    private static async Task<List<DebianCopyrightFilesEntry>> ReadDep5File(AbsolutePath directory)
+    private static async Task<List<DebianCopyrightFilesEntry>> ReadDep5File(AbsolutePath dep5Path)
     {
-        var dep5Path = GetDep5Path(directory);
-        if (!dep5Path.ExistsFile())
-            return [];
-
         using var stream = File.OpenText(dep5Path.Value);
         var file = await DebianControlFile.Read(stream).ConfigureAwait(false);
 

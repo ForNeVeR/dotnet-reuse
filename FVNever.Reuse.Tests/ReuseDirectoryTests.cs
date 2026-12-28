@@ -57,6 +57,69 @@ public class ReuseDirectoryTests
             ["2026 Sub Holder", "2026 Sidecar Holder"]);
     });
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task IgnoreFileAndDirectoryLinks(bool useGitignore) => DoWithTempDir(async dir =>
+    {
+        if (useGitignore)
+            await WriteFile(dir, ".gitignore", "ignored.cs\n");
+        await WriteFile(dir, "REUSE.toml", """
+            version = 1
+
+            [[annotations]]
+            path = "**"
+            SPDX-License-Identifier = "MIT"
+            """);
+        await WriteFile(dir, "src/file.cs", "class C {}");
+        await WriteFile(dir, "ignored.cs", "class D {}");
+        await WriteFile(dir, ".hidden", "data");
+        File.CreateSymbolicLink((dir / "alias.cs").Value, "src/file.cs");
+        Directory.CreateSymbolicLink((dir / "alias").Value, "src");
+
+        var entries = await ReadEntries(dir);
+
+        Assert.Contains("src/file.cs", entries.Keys);
+        Assert.Contains(".hidden", entries.Keys);
+        Assert.Equal(!useGitignore, entries.ContainsKey("ignored.cs"));
+        Assert.DoesNotContain("alias.cs", entries.Keys);
+        Assert.DoesNotContain("alias/file.cs", entries.Keys);
+    });
+
+    [Fact]
+    public Task EmptyFilesAreIgnoredEvenWithLicenseMetadata() => DoWithTempDir(async dir =>
+    {
+        await WriteFile(dir, "empty.txt", "");
+        await WriteFile(dir, "empty.txt.license", "SPDX-License-Identifier: MIT");
+        await WriteFile(dir, "one.txt", " ");
+        await WriteFile(dir, "one.txt.license", "SPDX-License-Identifier: MIT");
+
+        var entries = await ReadEntries(dir);
+
+        Assert.DoesNotContain("empty.txt", entries.Keys);
+        AssertEntry(entries["one.txt"], ["MIT"], []);
+    });
+
+    [Fact]
+    public Task LinkedDep5DoesNotConflictWithReuseToml() => DoWithTempDir(async dir =>
+    {
+        await WriteFile(dir, "REUSE.toml", "version = 1");
+        await WriteFile(dir, ".reuse/other", "Files: *\nLicense: MIT\n");
+        File.CreateSymbolicLink((dir / ".reuse/dep5").Value, "other");
+
+        Assert.Empty(await ReadEntries(dir));
+    });
+
+    [Fact]
+    public Task IgnoreLinkedLicenseFile() => DoWithTempDir(async dir =>
+    {
+        await WriteFile(dir, "plain.txt", "Unlicensed");
+        await WriteFile(dir, "other.license", "SPDX-License-Identifier: MIT");
+        File.CreateSymbolicLink((dir / "plain.txt.license").Value, "other.license");
+
+        Assert.Empty(await ReadEntries(dir));
+    });
+
     [Fact]
     public Task IgnoredReuseTomlIsNotRead() => DoWithTempDir(async dir =>
     {

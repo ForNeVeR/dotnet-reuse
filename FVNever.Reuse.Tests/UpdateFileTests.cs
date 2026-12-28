@@ -17,6 +17,25 @@ public class UpdateFileTests
         new("Friedrich von Never <friedrich@fornever.me>", [], "Friedrich von Never", "friedrich@fornever.me")
     ];
 
+    [Theory]
+    [InlineData("link.cs", "link.cs")]
+    [InlineData("link.json", "link.json")]
+    [InlineData("data.json", "data.json.license")]
+    public Task RefuseUpdateThroughLink(string fileName, string linkName) => DoWithTempDir(async dir =>
+    {
+        var target = dir / "target.txt";
+        await target.WriteAllTextAsync("original");
+        if (fileName != linkName)
+            await (dir / fileName).WriteAllTextAsync("{}");
+        File.CreateSymbolicLink((dir / linkName).Value, "target.txt");
+
+        var entry = new ReuseFileEntry(dir / fileName, Licenses, Contributors);
+        await Assert.ThrowsAsync<IOException>(() => entry.UpdateFileContents());
+        Assert.Equal("original", await target.ReadAllTextAsync());
+        if (fileName == linkName)
+            Assert.False((dir / $"{fileName}.license").ExistsFile());
+    });
+
     [Fact]
     public Task UpdateEmptyFile() => DoTest(
         "",
