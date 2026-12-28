@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 using System.Collections.Immutable;
+using System.Text;
 using FVNever.Reuse.Commenters;
 using TruePath;
 using TruePath.SystemIo;
@@ -98,6 +99,65 @@ public class UpdateFileTests
 
         SPDX-License-Identifier: MIT
         """);
+
+    [Fact]
+    public Task ByteOrderMarkIsPreserved() => DoWithTempDir(async dir =>
+    {
+        var entry = new ReuseFileEntry(dir / "file.cs", Licenses, Contributors);
+        await entry.Path.WriteAllBytesAsync([..Encoding.UTF8.Preamble, .."// é"u8]);
+
+        // The second update should find the header written by the first one.
+        for (var i = 0; i < 2; ++i)
+        {
+            await entry.UpdateFileContents();
+            byte[] expected =
+            [
+                ..Encoding.UTF8.Preamble,
+                .."// SPDX-FileCopyrightText: Friedrich von Never <friedrich@fornever.me>\n"u8,
+                .."//\n// SPDX-License-Identifier: MIT\n// é"u8
+            ];
+            Assert.Equal(expected, await entry.Path.ReadAllBytesAsync());
+        }
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task FileThatIsNotUtf8IsNotModified(bool useCommenter) => DoWithTempDir(async dir =>
+    {
+        var file = dir / "file.cs";
+        var content = Encoding.Latin1.GetBytes("// é\n");
+        await file.WriteAllBytesAsync(content);
+
+        var entry = new ReuseFileEntry(file, Licenses, Contributors);
+        await entry.UpdateFileContents(useCommenter ? new TestCommenter() : null);
+
+        Assert.Equal(content, await file.ReadAllBytesAsync());
+        Assert.Equal(
+            """
+            SPDX-FileCopyrightText: Friedrich von Never <friedrich@fornever.me>
+
+            SPDX-License-Identifier: MIT
+
+            """.ReplaceLineEndings("\n"),
+            await (dir / "file.cs.license").ReadAllTextAsync());
+    });
+
+    [Theory]
+    [InlineData("file.png")]
+    [InlineData("file.png.license")]
+    public Task LicenseFileThatIsNotUtf8IsNotModified(string fileName) => DoWithTempDir(async dir =>
+    {
+        await (dir / "file.png").WriteAllBytesAsync([0]);
+        var licenseFile = dir / "file.png.license";
+        var content = Encoding.Latin1.GetBytes("SPDX-FileCopyrightText: José\n");
+        await licenseFile.WriteAllBytesAsync(content);
+
+        var entry = new ReuseFileEntry(dir / fileName, Licenses, Contributors);
+        await Assert.ThrowsAnyAsync<Exception>(() => entry.UpdateFileContents());
+
+        Assert.Equal(content, await licenseFile.ReadAllBytesAsync());
+    });
 
     [Theory]
     [InlineData("file.fs")]
