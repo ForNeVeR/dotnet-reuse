@@ -10,6 +10,44 @@ namespace FVNever.Reuse.Tests;
 // REUSE-IgnoreStart
 public class ReuseFileEntryTests
 {
+    [Fact]
+    public async Task ContributorsAreCollectedInOrder()
+    {
+        var entry = await ParseFileEntry($"""
+            // SPDX-FileCopyrightText: 2026 Example
+            // SPDX-FileContributor:  Eve <eve@example.org>
+            // REUSE-{"IgnoreStart"}
+            // SPDX-FileContributor: Ignored
+            // REUSE-{"IgnoreEnd"}
+            // SPDX-FileContributor: Copyright Team
+            // SPDX-License-Identifier: MIT
+            """);
+
+        Assert.NotNull(entry);
+        Assert.Equal(["Eve <eve@example.org>", "Copyright Team"], entry.Contributors);
+        Assert.Equal("2026 Example", Assert.Single(entry.CopyrightNotices).FullText);
+        Assert.Equal("MIT", Assert.Single(entry.LicenseIdentifiers));
+    }
+
+    [Fact]
+    public async Task ContributorsAloneAreMetadata()
+    {
+        var entry = await ParseFileEntry("SPDX-FileContributor: Example: Europe  ");
+
+        Assert.NotNull(entry);
+        Assert.Equal("Example: Europe", Assert.Single(entry.Contributors));
+        Assert.Empty(entry.CopyrightNotices);
+        Assert.Empty(entry.LicenseIdentifiers);
+    }
+
+    [Theory]
+    [InlineData("SPDX-FileContributor:   ")]
+    [InlineData("SPDX-FileContributor Example")]
+    public async Task EmptyOrMalformedContributorIsIgnored(string content)
+    {
+        Assert.Null(await ParseFileEntry(content));
+    }
+
     [Theory]
     [InlineData("SPDX-FileCopyrightText: frob", "frob")]
     [InlineData("Copyright (C) frob", "frob")]
@@ -94,6 +132,18 @@ public class ReuseFileEntryTests
             [..licenses ?? ["MIT", "Apache-2.0"]],
             [..(copyrights ?? ["SPDX-FileCopyrightText: 2026 Foo", "SPDX-FileCopyrightText: 2025 Bar"])
                 .Select(CopyrightNotice.Parse)]);
+
+    [Fact]
+    public void ContributorsAreComparedByValueInOrder()
+    {
+        var entry = Entry() with { Contributors = ["A", "B"] };
+        var equal = Entry() with { Contributors = ["A", "B"] };
+
+        Assert.Equal(entry, equal);
+        Assert.Equal(entry.GetHashCode(), equal.GetHashCode());
+        Assert.NotEqual(entry, Entry() with { Contributors = ["B", "A"] });
+        Assert.NotEqual(entry, Entry());
+    }
 
     [Fact]
     public void EntriesWithSameContentsAreEqual()

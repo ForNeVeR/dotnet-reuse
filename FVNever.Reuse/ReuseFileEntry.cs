@@ -10,7 +10,7 @@ using TruePath.SystemIo;
 namespace FVNever.Reuse;
 
 /// <summary>
-/// Represents REUSE metadata collected for a single file, including license identifiers and copyright notices.
+/// Represents REUSE metadata collected for a single file, including licenses, copyright notices and contributors.
 /// </summary>
 /// <param name="Path">The absolute path to the file the entry refers to.</param>
 /// <param name="LicenseIdentifiers">A list of SPDX license identifiers associated with the file.</param>
@@ -30,21 +30,31 @@ public record ReuseFileEntry(
         using var stream = File.OpenText(file.Value);
 
         // TODO[#22]: Support snippets as well
-        // TODO[#23]: Support SPDX contributor info
 
         var text = await stream.ReadToEndAsync();
         var lines = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
         var filteredLines = FilterIgnoredBlocks(lines);
 
-        var (licenseIdentifiers, copyrightNotices) = CollectStatements(filteredLines);
-        if (licenseIdentifiers.Count == 0 && copyrightNotices.Count == 0)
+        var (licenseIdentifiers, copyrightNotices, contributors) = CollectStatements(filteredLines);
+        if (licenseIdentifiers.Count == 0 && copyrightNotices.Count == 0 && contributors.Count == 0)
             return null;
 
         return new ReuseFileEntry(
             file,
             [..licenseIdentifiers],
-            [..copyrightNotices]);
+            [..copyrightNotices])
+        {
+            Contributors = [..contributors]
+        };
     }
+
+    /// <summary>Credits from <c>SPDX-FileContributor</c> tags, in file order.</summary>
+    /// <remarks>
+    /// These credits are collected on read. <see cref="UpdateFileContents(ICommenter)"/> does not write them.
+    /// </remarks>
+    public ImmutableArray<string> Contributors { get; init; } = [];
+
+    internal bool HasLicensingInformation => !LicenseIdentifiers.IsDefaultOrEmpty || !CopyrightNotices.IsDefaultOrEmpty;
 
     private static IEnumerable<string> FilterIgnoredBlocks(IEnumerable<string> input)
     {
@@ -72,14 +82,25 @@ public record ReuseFileEntry(
 
     // REUSE-IgnoreStart
 
-    private static (List<string> Licenses, List<CopyrightNotice> CopyrightNotices) CollectStatements(
-        IEnumerable<string> lines)
+    private static (List<string> Licenses, List<CopyrightNotice> CopyrightNotices, List<string> Contributors)
+        CollectStatements(IEnumerable<string> lines)
     {
         // TODO[#25]: Support inverted comment markers, see https://github.com/fsfe/reuse-tool/issues/343
         var licenses = new List<string>();
         var copyrights = new List<CopyrightNotice>();
+        var contributors = new List<string>();
         foreach (var line in lines)
         {
+            const string contributorTag = "SPDX-FileContributor:";
+            var index = line.IndexOf(contributorTag, StringComparison.Ordinal);
+            if (index >= 0)
+            {
+                var credit = line[(index + contributorTag.Length)..].Trim();
+                if (credit.Length != 0)
+                    contributors.Add(credit);
+                continue;
+            }
+
             if (line.Contains("SPDX-License-Identifier:"))
             {
                 licenses.Add(line.Split("SPDX-License-Identifier:", 2)[1].Trim());
@@ -92,7 +113,7 @@ public record ReuseFileEntry(
             }
         }
 
-        return (licenses, copyrights);
+        return (licenses, copyrights, contributors);
     }
 
     /// <summary>
@@ -159,20 +180,23 @@ public record ReuseFileEntry(
     /// </summary>
     /// <param name="baseDirectory">The directory to calculate relative ordering of files for deterministic output.</param>
     /// <param name="entries">A sequence of entries to combine.</param>
-    /// <returns>A combined entry with deduplicated license identifiers and copyright notices.</returns>
+    /// <returns>A combined entry with deduplicated license identifiers, copyright notices and contributors.</returns>
     public static ReuseCombinedEntry CombineEntries(AbsolutePath baseDirectory, IEnumerable<ReuseFileEntry> entries)
     {
         var licenses = new List<string>();
         var copyrights = new List<CopyrightNotice>();
+        var contributors = new List<string>();
         var licenseHash = new HashSet<string>();
         var copyrightHash = new HashSet<CopyrightNotice>();
+        var contributorHash = new HashSet<string>();
         foreach (var entry in entries.OrderBy(x => ((LocalPath)x.Path).RelativeTo(baseDirectory).Value))
         {
             licenses.AddRange(entry.LicenseIdentifiers.Where(license => licenseHash.Add(license)));
             copyrights.AddRange(entry.CopyrightNotices.Where(statement => copyrightHash.Add(statement)));
+            contributors.AddRange(entry.Contributors.Where(contributorHash.Add));
         }
 
-        return new ReuseCombinedEntry([..licenses], [..copyrights]);
+        return new ReuseCombinedEntry([..licenses], [..copyrights]) { Contributors = [..contributors] };
     }
 
     private async Task<bool> IsBinaryFile()
@@ -213,7 +237,7 @@ public record ReuseFileEntry(
 
     /// <summary>
     /// Determines whether this entry is equal to <paramref name="other"/>: the paths should be equal, and the license
-    /// identifiers and copyright notices should have equal contents in the same order.
+    /// identifiers, copyright notices and contributors should have equal contents in the same order.
     /// </summary>
     /// <param name="other">The entry to compare with.</param>
     /// <returns><c>true</c> if the entries are equal; otherwise, <c>false</c>.</returns>
@@ -224,7 +248,8 @@ public record ReuseFileEntry(
                && EqualityContract == other.EqualityContract
                && Path == other.Path
                && ImmutableArrayEquality.Equals(LicenseIdentifiers, other.LicenseIdentifiers)
-               && ImmutableArrayEquality.Equals(CopyrightNotices, other.CopyrightNotices);
+               && ImmutableArrayEquality.Equals(CopyrightNotices, other.CopyrightNotices)
+               && ImmutableArrayEquality.Equals(Contributors, other.Contributors);
     }
 
     /// <inheritdoc/>
@@ -235,6 +260,7 @@ public record ReuseFileEntry(
         hash.Add(Path);
         ImmutableArrayEquality.AddTo(ref hash, LicenseIdentifiers);
         ImmutableArrayEquality.AddTo(ref hash, CopyrightNotices);
+        ImmutableArrayEquality.AddTo(ref hash, Contributors);
         return hash.ToHashCode();
     }
 }
@@ -248,9 +274,12 @@ public record ReuseCombinedEntry(
     ImmutableArray<string> LicenseIdentifiers,
     ImmutableArray<CopyrightNotice> CopyrightNotices)
 {
+    /// <summary>Distinct contributor credits in the order in which they were first encountered.</summary>
+    public ImmutableArray<string> Contributors { get; init; } = [];
+
     /// <summary>
-    /// Determines whether this entry is equal to <paramref name="other"/>: the license identifiers and copyright
-    /// notices should have equal contents in the same order.
+    /// Determines whether this entry is equal to <paramref name="other"/>: the license identifiers, copyright
+    /// notices and contributors should have equal contents in the same order.
     /// </summary>
     /// <param name="other">The entry to compare with.</param>
     /// <returns><c>true</c> if the entries are equal; otherwise, <c>false</c>.</returns>
@@ -260,7 +289,8 @@ public record ReuseCombinedEntry(
         return other is not null
                && EqualityContract == other.EqualityContract
                && ImmutableArrayEquality.Equals(LicenseIdentifiers, other.LicenseIdentifiers)
-               && ImmutableArrayEquality.Equals(CopyrightNotices, other.CopyrightNotices);
+               && ImmutableArrayEquality.Equals(CopyrightNotices, other.CopyrightNotices)
+               && ImmutableArrayEquality.Equals(Contributors, other.Contributors);
     }
 
     /// <inheritdoc/>
@@ -270,6 +300,7 @@ public record ReuseCombinedEntry(
         hash.Add(EqualityContract);
         ImmutableArrayEquality.AddTo(ref hash, LicenseIdentifiers);
         ImmutableArrayEquality.AddTo(ref hash, CopyrightNotices);
+        ImmutableArrayEquality.AddTo(ref hash, Contributors);
         return hash.ToHashCode();
     }
 }

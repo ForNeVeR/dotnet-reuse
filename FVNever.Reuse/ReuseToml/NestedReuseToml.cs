@@ -88,7 +88,7 @@ internal class NestedReuseToml(IEnumerable<ReuseTomlFile> files)
         {
             Add(overriding.LicenseIdentifiers, overriding.CopyrightNotices);
         }
-        else if (localEntry != null)
+        else if (localEntry is { HasLicensingInformation: true })
         {
             Add(localEntry.LicenseIdentifiers, localEntry.CopyrightNotices);
         }
@@ -99,9 +99,11 @@ internal class NestedReuseToml(IEnumerable<ReuseTomlFile> files)
             Add(closestLicenses ?? [], closestCopyrights ?? []);
         }
 
-        if (licenses.Count == 0 && copyrights.Count == 0)
+        // Precedence applies to licensing information only. Credits don't identify a license or a copyright holder.
+        var contributors = localEntry?.Contributors ?? [];
+        if (licenses.Count == 0 && copyrights.Count == 0 && contributors.IsDefaultOrEmpty)
             return null;
 
-        return new ReuseFileEntry(file, [..licenses], [..copyrights]);
+        return new ReuseFileEntry(file, [..licenses], [..copyrights]) { Contributors = contributors };
     }
 }

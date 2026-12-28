@@ -74,6 +74,21 @@ public class ReuseCombinedEntryTests
     }
 
     [Fact]
+    public void CombineEntriesDeduplicatesContributorsInRelativePathOrder()
+    {
+        var combined = ReuseFileEntry.CombineEntries(Root, [
+            new ReuseFileEntry(Root / "b.cs", [], []) { Contributors = ["B", "C"] },
+            new ReuseFileEntry(Root / "a.cs", [], []) { Contributors = ["B", "A"] }
+        ]);
+
+        var expected = new ReuseCombinedEntry([], []) { Contributors = ["B", "A", "C"] };
+        Assert.Equal(["B", "A", "C"], combined.Contributors);
+        Assert.Equal(expected, combined);
+        Assert.Equal(expected.GetHashCode(), combined.GetHashCode());
+        Assert.NotEqual(expected with { Contributors = ["A", "B", "C"] }, combined);
+    }
+
+    [Fact]
     public void CombineEntriesDeduplicatesInRelativePathOrder()
     {
         var entries = new[]
