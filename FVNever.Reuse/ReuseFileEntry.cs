@@ -20,6 +20,8 @@ public record ReuseFileEntry(
     ImmutableArray<string> LicenseIdentifiers,
     ImmutableArray<CopyrightNotice> CopyrightNotices)
 {
+    internal static AbsolutePath GetLicenseFilePath(AbsolutePath file) => new(file.Value + ".license");
+
     /// <summary>Reads the REUSE information exclusively from the provided file.</summary>
     /// <remarks>Note it doesn't look into DEP5 or <c>.license</c> file.</remarks>
     internal static async Task<ReuseFileEntry?> ReadFromFile(AbsolutePath file)
@@ -119,6 +121,9 @@ public record ReuseFileEntry(
     /// <summary>
     /// <para>Update the file REUSE headers with the data from this object, replacing the existing headers.</para>
     /// <para>
+    ///     If an adjacent <c>.license</c> file exists, only that file is updated.
+    /// </para>
+    /// <para>
     ///     This method will try to detect binary files, and automatically put the metadata for them into the
     ///     corresponding <c>.license</c> files.
     /// </para>
@@ -135,8 +140,9 @@ public record ReuseFileEntry(
     /// </summary>
     /// <param name="commenter">
     /// The commenter used to write the metadata into the file itself, for any type of text file. If not passed, it is
-    /// chosen by the file type. Has no effect on binary files. Note that the header from a custom commenter is always
-    /// put at the very beginning of the file, even before a shebang, an XML declaration, etc.
+    /// chosen by the file type. Has no effect on binary files or files with an existing <c>.license</c> file.
+    /// The header from a custom commenter is always put at the very beginning of the file, even before a shebang,
+    /// an XML declaration, etc.
     /// </param>
     /// <remarks>
     /// <para>
@@ -151,15 +157,18 @@ public record ReuseFileEntry(
     /// </remarks>
     public async Task UpdateFileContents(ICommenter? commenter = null)
     {
-        if (await IsBinaryFile() || (commenter is null && DefaultCommenters.ShouldUseLicenseFile(Path)))
+        var licenseFile = GetLicenseFilePath(Path);
+        var isLicenseFile = Path.GetExtensionWithoutDot() == "license";
+        if ((!isLicenseFile && licenseFile.ExistsFile())
+            || await IsBinaryFile()
+            || (commenter is null && DefaultCommenters.ShouldUseLicenseFile(Path)))
         {
-            if (Path.GetExtensionWithoutDot() == "license")
+            if (isLicenseFile)
             {
                 throw new Exception(
                     $"Invalid request: file \"{Path}\" is detected as binary. Cannot update the metadata.");
             }
 
-            var licenseFile = Path.WithExtension($"{Path.GetExtensionWithDot()}.license");
             await UpdateFileContents(
                 licenseFile,
                 LicenseIdentifiers,
