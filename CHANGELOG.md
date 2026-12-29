@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - [#68](https://github.com/ForNeVeR/dotnet-reuse/issues/68) – `ReuseDirectory.ReadEntries` and `ReuseFileEntry.UpdateFileContents` now use an existing `.license` file in preference to the original file's header. Thanks to @PureWhite202!
 - [#70](https://github.com/ForNeVeR/dotnet-reuse/issues/70): `ReuseFileEntry.UpdateFileContents` now keeps a shebang, an XML declaration, YAML front matter of a Markdown file, a Python encoding declaration, or Dockerfile parser directives at the beginning of the file, and inserts or replaces the header after them.
 - `ReuseFileEntry.UpdateFileContents` no longer removes the code that mentions copyright at the beginning of the file, and no longer breaks unrelated multi-line comments there.
-- [#69](https://github.com/ForNeVeR/dotnet-reuse/issues/69): `ReuseFileEntry.UpdateFileContents` now keeps the UTF-8 BOM, and no longer corrupts text files in other encodings: they are not modified, and their metadata is stored in the corresponding `.license` files.
+- [#69](https://github.com/ForNeVeR/dotnet-reuse/issues/69): `ReuseFileEntry.UpdateFileContents` now keeps the UTF-8 BOM, and no longer corrupts text files in other encodings: they are not modified, and their metadata is stored in the corresponding `.license` files. Thanks to @arthurMPBBY!
 
 ### Changed
 - [#65](https://github.com/ForNeVeR/dotnet-reuse/issues/65): `ReuseFileEntry.UpdateFileContents` now always stores the metadata for `.json` and `.slnx` files in the corresponding `.license` files, unless a `commenter` is passed explicitly.
