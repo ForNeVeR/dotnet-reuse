@@ -2,12 +2,14 @@
 //
 // SPDX-License-Identifier: MIT
 
+using System.IO.Enumeration;
 using System.Text;
 using FVNever.Reuse.Dep5;
 using FVNever.Reuse.ReuseToml;
 using GitignoreParserNet;
 using Microsoft.Extensions.FileSystemGlobbing;
 using TruePath;
+using TruePath.SystemIo;
 
 namespace FVNever.Reuse;
 
@@ -29,16 +31,16 @@ public static class ReuseDirectory
     /// </returns>
     /// <exception cref="Exception">
     /// A <c>REUSE.toml</c> file is invalid, or both <c>REUSE.toml</c> and <c>.reuse/dep5</c> files are present in the
-    /// directory, which is prohibited by the REUSE specification.
+    /// directory. This conflict is checked even for symbolic links and files ignored by VCS.
     /// </exception>
     /// <remarks>
     /// <para>
     ///     An adjacent <c>.license</c> file takes precedence over the original file under the
     ///     <a href="https://reuse.software/spec-3.3/#order-of-precedence">REUSE order of precedence</a>.
-    ///     A symbolic link at that path is ignored.
+    ///     Both <c>.license</c> and <c>.reuse/dep5</c> files are read even if linked or ignored by VCS.
     /// </para>
     /// <para>
-    ///     <c>REUSE.toml</c> files are read from any directory level (except the ones ignored by VCS), and the
+    ///     <c>REUSE.toml</c> files, including symbolic links, are read at every level unless ignored by VCS. The
     ///     licensing information from them is combined with the information from the files according to the
     ///     <c>precedence</c> rules from <a href="https://reuse.software/spec-3.3/#reusetoml">the specification</a>.
     ///     The <c>REUSE.toml</c> files themselves are not <b>Covered Files</b>, so no entries are returned for them.
@@ -52,18 +54,10 @@ public static class ReuseDirectory
     /// </remarks>
     public static async Task<List<ReuseFileEntry>> ReadEntries(AbsolutePath directory)
     {
-        var allFiles = await EnumerateFiles(directory).ConfigureAwait(false);
-        var reuseToml = await ReadReuseTomlFiles(allFiles).ConfigureAwait(false);
-        var dep5Path = directory / ".reuse/dep5";
-        var hasDep5 = allFiles.Contains(dep5Path);
-        if (!reuseToml.IsEmpty && hasDep5)
-            throw new Exception(
-                $"Both \"{dep5Path}\" and {ReuseTomlFile.FileName} files are present in directory \"{directory}\". " +
-                "According to the REUSE specification, they must not be used simultaneously.");
-
-        var dep5 = hasDep5 ? await ReadDep5File(dep5Path).ConfigureAwait(false) : [];
-        // According to the spec, REUSE.toml files are not Covered Files, so they are not listed.
-        var coveredFiles = allFiles.Where(file => file.FileName != ReuseTomlFile.FileName);
+        var (coveredFiles, tomlFiles, dep5Path) = await EnumerateFiles(directory).ConfigureAwait(false);
+        var annotations = await Task.WhenAll(tomlFiles.Select(ReuseTomlFile.ReadFile)).ConfigureAwait(false);
+        var reuseToml = new NestedReuseToml(annotations);
+        var dep5 = dep5Path is { } path ? await ReadDep5File(path).ConfigureAwait(false) : [];
         var results = await Task.WhenAll(coveredFiles.Select(async file =>
         {
             var localEntry = await ReadLocalEntry(file).ConfigureAwait(false);
@@ -77,25 +71,18 @@ public static class ReuseDirectory
     private static async Task<ReuseFileEntry?> ReadLocalEntry(AbsolutePath file)
     {
         var licenseFile = ReuseFileEntry.GetLicenseFilePath(file);
-        if (new FileInfo(licenseFile.Value) is not { Exists: true, LinkTarget: null })
+        if (!licenseFile.ExistsFile())
             return await ReuseFileEntry.ReadFromFile(file).ConfigureAwait(false);
 
         var entry = await ReuseFileEntry.ReadFromFile(licenseFile).ConfigureAwait(false);
         return entry == null ? null : entry with { Path = file };
     }
 
-    private static async Task<List<AbsolutePath>> EnumerateFiles(AbsolutePath directory)
+    private static async Task<(List<AbsolutePath> CoveredFiles, List<AbsolutePath> TomlFiles, AbsolutePath? Dep5Path)>
+        EnumerateFiles(AbsolutePath directory)
     {
         await Task.Yield();
 
-        // Use the same traversal with or without .gitignore. GitignoreParser.Parse
-        // does its own recursive walk, including linked directories.
-        var options = new EnumerationOptions
-        {
-            RecurseSubdirectories = true,
-            AttributesToSkip = FileAttributes.ReparsePoint,
-            IgnoreInaccessible = false
-        };
         // TODO[#19]: Support nested .gitignore files on parent/child levels
         // TODO[#20]: Files explicitly added to Git may still match .gitignore.
         var gitIgnore = new FileInfo((directory / ".gitignore").Value);
@@ -103,27 +90,55 @@ public static class ReuseDirectory
             ? new GitignoreParser(gitIgnore.FullName, Encoding.UTF8)
             : null;
 
-        var gitDirectory = directory / ".git";
-        return new DirectoryInfo(directory.Value).EnumerateFiles("*", options)
-            .Where(file => file.Length != 0)
-            .Where(file => parser == null || parser.Accepts(Path.GetRelativePath(directory.Value, file.FullName)))
-            .Select(file => new AbsolutePath(file.FullName))
-            .Where(file => !new LocalPath(gitDirectory).IsPrefixOf(file)
-                           && !file.FileName.EndsWith(".license")
-                           && file.FileName != "LICENSE.txt"
-                           && file.Parent?.FileName != "LICENSES") // TODO[#21]: Verify with the spec
-            .ToList();
-    }
+        // Skip linked directories before descending, but keep linked files visible
+        // so they can supply metadata. GitignoreParser.Parse follows directory links.
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            AttributesToSkip = 0,
+            IgnoreInaccessible = false
+        };
+        var files = new FileSystemEnumerable<FileInfo>(
+            directory.Value, (ref FileSystemEntry entry) => (FileInfo)entry.ToFileSystemInfo(), options)
+        {
+            ShouldIncludePredicate = (ref FileSystemEntry entry) => !entry.IsDirectory && !entry.FileName.SequenceEqual(".git"),
+            ShouldRecursePredicate = (ref FileSystemEntry entry) =>
+                !entry.Attributes.HasFlag(FileAttributes.ReparsePoint) && !entry.FileName.SequenceEqual(".git")
+        };
 
-    private static async Task<NestedReuseToml> ReadReuseTomlFiles(IEnumerable<AbsolutePath> files)
-    {
-        // Note that the files ignored by VCS are already filtered out by EnumerateFiles, as the spec requires.
-        var tomlFiles = await Task.WhenAll(
-            files
-                .Where(file => file.FileName == ReuseTomlFile.FileName)
-                .Select(ReuseTomlFile.ReadFile)
-        ).ConfigureAwait(false);
-        return new NestedReuseToml(tomlFiles);
+        var dep5Path = directory / ".reuse/dep5";
+        var hasDep5 = false;
+        var hasToml = false;
+        var coveredFiles = new List<AbsolutePath>();
+        var tomlFiles = new List<AbsolutePath>();
+        foreach (var file in files)
+        {
+            var path = new AbsolutePath(file.FullName);
+            if (path == dep5Path)
+            {
+                hasDep5 = true;
+                continue;
+            }
+
+            // Ignoring a TOML file suppresses its annotations but not a conflict with DEP5.
+            var isToml = file.Name == ReuseTomlFile.FileName;
+            hasToml |= isToml;
+            if (parser != null && !parser.Accepts(Path.GetRelativePath(directory.Value, file.FullName)))
+                continue;
+            if (isToml)
+                tomlFiles.Add(path);
+            else if (!file.Attributes.HasFlag(FileAttributes.ReparsePoint) && file.Length != 0
+                     && !file.Name.EndsWith(".license") && file.Name != "LICENSE.txt"
+                     && path.Parent?.FileName != "LICENSES") // TODO[#21]: Verify with the spec
+                coveredFiles.Add(path);
+        }
+
+        if (hasToml && hasDep5)
+            throw new Exception(
+                $"Both \"{dep5Path}\" and {ReuseTomlFile.FileName} files are present in directory \"{directory}\". " +
+                "According to the REUSE specification, they must not be used simultaneously.");
+
+        return (coveredFiles, tomlFiles, hasDep5 ? dep5Path : null);
     }
 
     private static async Task<List<DebianCopyrightFilesEntry>> ReadDep5File(AbsolutePath dep5Path)

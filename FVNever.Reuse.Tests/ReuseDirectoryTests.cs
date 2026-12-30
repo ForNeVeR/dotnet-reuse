@@ -127,35 +127,50 @@ public class ReuseDirectoryTests
         AssertEntry(entries["one.txt"], ["MIT"], []);
     });
 
-    [Fact]
-    public Task LinkedDep5DoesNotConflictWithReuseToml() => DoWithTempDir(async dir =>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public Task LicenseFileOverridesHeaderEvenIfLinkedOrIgnored(bool link, bool ignore) => DoWithTempDir(async dir =>
     {
-        await WriteFile(dir, "REUSE.toml", "version = 1");
-        await WriteFile(dir, ".reuse/other", "Files: *\nLicense: MIT\n");
-        File.CreateSymbolicLink((dir / ".reuse/dep5").Value, "other");
-
-        Assert.Empty(await ReadEntries(dir));
-    });
-
-    [Fact]
-    public Task IgnoreLinkedLicenseFile() => DoWithTempDir(async dir =>
-    {
-        await WriteFile(dir, "plain.txt", "Unlicensed");
         await WriteFile(dir, "file.cs", "// SPDX-License-Identifier: Apache-2.0\n");
-        await WriteFile(dir, "other.license", "SPDX-License-Identifier: MIT");
-        File.CreateSymbolicLink((dir / "plain.txt.license").Value, "other.license");
-        File.CreateSymbolicLink((dir / "file.cs.license").Value, "other.license");
+        if (ignore)
+            await WriteFile(dir, ".gitignore", "*.license\n");
+        await WriteMetadata(dir, "file.cs.license", "SPDX-License-Identifier: MIT", link);
 
         var entries = await ReadEntries(dir);
+
         Assert.Single(entries);
-        AssertEntry(entries["file.cs"], ["Apache-2.0"], []);
+        AssertEntry(entries["file.cs"], ["MIT"], []);
     });
 
     [Fact]
-    public Task IgnoredReuseTomlIsNotRead() => DoWithTempDir(async dir =>
+    public Task LinkedReuseTomlUsesTheDirectoryOfTheLink() => DoWithTempDir(async dir =>
+    {
+        await WriteFile(dir, "rules.license", """
+            version = 1
+
+            [[annotations]]
+            path = "plain.txt"
+            SPDX-License-Identifier = "MIT"
+            """);
+        await WriteFile(dir, "plain.txt", "outside");
+        await WriteFile(dir, "sub/plain.txt", "inside");
+        File.CreateSymbolicLink((dir / "sub/REUSE.toml").Value, Path.Combine("..", "rules.license"));
+
+        var entries = await ReadEntries(dir);
+
+        Assert.Single(entries);
+        AssertEntry(entries["sub/plain.txt"], ["MIT"], []);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task IgnoredReuseTomlIsNotRead(bool link) => DoWithTempDir(async dir =>
     {
         await WriteFile(dir, ".gitignore", "sub/REUSE.toml\n");
-        await WriteFile(dir, "sub/REUSE.toml", "this is not a valid TOML file");
+        await WriteMetadata(dir, "sub/REUSE.toml", "this is not a valid TOML file", link);
         await WriteFile(dir, "sub/plain.txt", "Nothing here.");
         await WriteFile(dir, "REUSE.toml", """
             version = 1
@@ -170,14 +185,20 @@ public class ReuseDirectoryTests
         AssertEntry(entries["sub/plain.txt"], ["MIT"], []);
     });
 
-    [Fact]
-    public Task Dep5IsApplied() => DoWithTempDir(async dir =>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public Task Dep5IsApplied(bool link, bool ignore) => DoWithTempDir(async dir =>
     {
-        await WriteFile(dir, ".reuse/dep5", """
+        if (ignore)
+            await WriteFile(dir, ".gitignore", ".reuse/dep5\n");
+        await WriteMetadata(dir, ".reuse/dep5", """
             Files: *.txt
             Copyright: 2026 Dep5 Holder
             License: MIT
-            """);
+            """, link);
         await WriteFile(dir, "plain.txt", "Nothing here.");
 
         var entries = await ReadEntries(dir);
@@ -186,14 +207,31 @@ public class ReuseDirectoryTests
     });
 
     [Fact]
-    public Task Dep5AndReuseTomlCannotBeUsedTogether() => DoWithTempDir(async dir =>
+    public Task Dep5ConflictsWithRootReuseToml() => DoWithTempDir(async dir =>
     {
-        await WriteFile(dir, ".reuse/dep5", """
-            Files: *
-            Copyright: 2026 Dep5 Holder
-            License: MIT
-            """);
+        await WriteFile(dir, ".reuse/dep5", "Files: *\nLicense: MIT\n");
         await WriteFile(dir, "REUSE.toml", "version = 1");
+
+        var exception = await Assert.ThrowsAnyAsync<Exception>(() => ReuseDirectory.ReadEntries(dir));
+        Assert.Contains("must not be used simultaneously", exception.Message);
+    });
+
+    [Theory]
+    [InlineData(false, false, "")]
+    [InlineData(true, false, "")]
+    [InlineData(false, true, "")]
+    [InlineData(false, false, ".reuse/dep5")]
+    [InlineData(false, false, "sub/REUSE.toml")]
+    [InlineData(true, true, ".reuse/dep5\nsub/REUSE.toml")]
+    public Task Dep5AndReuseTomlCannotBeUsedTogether(
+        bool linkDep5,
+        bool linkToml,
+        string ignore) => DoWithTempDir(async dir =>
+    {
+        await WriteFile(dir, ".gitignore", ignore);
+        await WriteMetadata(dir, ".reuse/dep5", "Files: *\nLicense: MIT\n", linkDep5);
+        // The conflict takes precedence over any parse error in the files.
+        await WriteMetadata(dir, "sub/REUSE.toml", "not valid TOML", linkToml);
 
         var exception = await Assert.ThrowsAnyAsync<Exception>(() => ReuseDirectory.ReadEntries(dir));
         Assert.Contains("must not be used simultaneously", exception.Message);
@@ -209,6 +247,18 @@ public class ReuseDirectoryTests
     {
         Assert.Equal(licenses, entry.LicenseIdentifiers);
         Assert.Equal(copyrights, entry.CopyrightNotices.Select(x => x.FullText));
+    }
+
+    private static async Task WriteMetadata(AbsolutePath dir, string name, string content, bool link)
+    {
+        if (!link)
+        {
+            await WriteFile(dir, name, content);
+            return;
+        }
+
+        await WriteFile(dir, name + ".license", content);
+        File.CreateSymbolicLink((dir / name).Value, Path.GetFileName(name) + ".license");
     }
 
     private static async Task WriteFile(AbsolutePath dir, string relativePath, string content)
