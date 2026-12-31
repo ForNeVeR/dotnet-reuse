@@ -104,11 +104,11 @@ internal abstract class CommenterBase : ICommenter
         IEnumerable<CopyrightNotice> copyrightNotices,
         IEnumerable<string> licenseIdentifiers)
     {
+        var newLine = LineEndings.Detect(currentContent);
+        var header = LineEndings.Convert(GenerateHeader(copyrightNotices, licenseIdentifiers), newLine);
         var prolog = currentContent[..position];
-        if (prolog != "" && !prolog.EndsWith('\n')) prolog += "\n";
-        return prolog
-               + GenerateHeader(copyrightNotices, licenseIdentifiers)
-               + RemoveHeader(currentContent[position..]);
+        if (header != "" && prolog != "" && !prolog.EndsWith('\n')) prolog += newLine;
+        return prolog + header + RemoveHeader(currentContent[position..]);
     }
 
     /// <summary>
@@ -161,25 +161,25 @@ internal abstract class CommenterBase : ICommenter
         IEnumerable<CopyrightNotice> copyrightNotices,
         IEnumerable<string> licenseIdentifiers)
     {
-        return string.Join("\n", GenerateLines()) + "\n";
+        return string.Concat(GenerateLines().Select(line => line + "\n"));
 
         IEnumerable<string> GenerateLines()
         {
             var hadAnyLine = false;
             var startLine = CommentStartLine;
-            var hadCopyright = false;
+            var needsSeparator = false;
             foreach (var copyrightNotice in copyrightNotices)
             {
-                hadCopyright = true;
+                needsSeparator = true;
                 if (!hadAnyLine && startLine != null) yield return startLine;
                 yield return $"{LinePrefix}SPDX-FileCopyrightText: {TrimCommentEnd(copyrightNotice.FullText)}";
                 hadAnyLine = true;
             }
 
-            if (hadCopyright) yield return LinePrefix.TrimEnd();
-
             foreach (var licenseIdentifier in licenseIdentifiers)
             {
+                if (needsSeparator) yield return LinePrefix.TrimEnd();
+                needsSeparator = false;
                 if (!hadAnyLine && startLine != null) yield return startLine;
                 yield return $"{LinePrefix}SPDX-License-Identifier: {TrimCommentEnd(licenseIdentifier)}";
                 hadAnyLine = true;
@@ -189,11 +189,8 @@ internal abstract class CommenterBase : ICommenter
         }
     }
 
-    public string RemoveHeader(string currentContent)
-    {
-        var hadFinalNewLine = currentContent.EndsWith('\n');
-        return string.Join("\n", RemoveHeader(currentContent.Split('\n'), out _)) + (hadFinalNewLine ? "\n" : "");
-    }
+    public string RemoveHeader(string currentContent) =>
+        string.Join("\n", RemoveHeader(currentContent.Split('\n'), out _));
 
     private List<string> RemoveHeader(string[] lines, out bool hasHeader)
     {
@@ -239,14 +236,20 @@ internal abstract class CommenterBase : ICommenter
             {
                 // This line doesn't belong to the header, and thus the header has ended. If it has ended in the middle
                 // of a comment block, then open the block again for the remaining text.
-                List<string> result = isInsideBlock && blockHasMetadata ? [CommentStartLine!] : [];
+                List<string> result = [];
+                if (isInsideBlock && blockHasMetadata)
+                {
+                    // The lines are only split by \n, so with the Windows line endings each of them ends with \r.
+                    result.Add(lines[i - 1].EndsWith('\r') ? CommentStartLine + "\r" : CommentStartLine!);
+                }
+
                 return [..result, ..pendingLines, ..lines[i..]];
             }
 
             isInsideBlock = (isInsideBlock || opensBlock) && !closesBlock;
         }
 
-        return [];
+        return pendingLines;
     }
 }
 

@@ -119,6 +119,10 @@ public record ReuseFileEntry(
     ///     place, and the headers are put after it. If a Markdown file already has the headers in the comments at the
     ///     start of its front matter, they are updated there.
     /// </para>
+    /// <para>
+    ///     The headers are written with the first line ending used in the file, or with <c>\n</c> if there are none. The
+    ///     line endings in the rest of the file are not changed.
+    /// </para>
     /// </summary>
     /// <param name="unknownFileTypeBehavior">
     /// What to do if the <paramref name="commenter"/> is not passed, and cannot be chosen by the file type. Has no effect
@@ -244,9 +248,12 @@ public record ReuseFileEntry(
         IEnumerable<CopyrightNotice> copyrightNotices,
         ICommenter commenter)
     {
-        return commenter is CommenterBase builtInCommenter
-            ? builtInCommenter.UpdateHeader(currentContent, copyrightNotices, licenseIdentifiers)
-            : commenter.GenerateHeader(copyrightNotices, licenseIdentifiers) + commenter.RemoveHeader(currentContent);
+        if (commenter is CommenterBase builtInCommenter)
+            return builtInCommenter.UpdateHeader(currentContent, copyrightNotices, licenseIdentifiers);
+
+        var header = commenter.GenerateHeader(copyrightNotices, licenseIdentifiers);
+        return LineEndings.Convert(header, LineEndings.Detect(currentContent))
+               + commenter.RemoveHeader(currentContent);
     }
 
     // REUSE-IgnoreEnd

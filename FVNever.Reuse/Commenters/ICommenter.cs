@@ -12,7 +12,10 @@ public interface ICommenter
     /// </summary>
     /// <param name="copyrightNotices">The copyright notice collection.</param>
     /// <param name="licenseIdentifiers">The license identifier collection.</param>
-    /// <returns>Resulting string, ending with a newline.</returns>
+    /// <returns>
+    /// Resulting string, ending with a newline. It may use any line endings: they will be converted to the ones used in
+    /// the file being updated.
+    /// </returns>
     string GenerateHeader(IEnumerable<CopyrightNotice> copyrightNotices, IEnumerable<string> licenseIdentifiers);
 
     /// <summary>Remove metadata information from the file contents.</summary>
