@@ -33,6 +33,16 @@ foreach (var entry in entries)
 ```
 <!-- REUSE-IgnoreEnd -->
 
+To find files that need their first metadata, compare the entry paths with
+[ReuseDirectory.ListCoveredFiles](xref:FVNever.Reuse.ReuseDirectory.ListCoveredFiles(TruePath.AbsolutePath)).
+This keeps ignored files, license texts and metadata files out of the list.
+
+```csharp
+var covered = await ReuseDirectory.ListCoveredFiles(repo);
+foreach (var path in covered.Except(entries.Select(entry => entry.Path)))
+    Console.WriteLine($"No metadata found for {path}");
+```
+
 Read more in [the API documentation][api.index].
 
 [api.index]: api/FVNever.Reuse.yml

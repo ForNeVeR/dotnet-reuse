@@ -11,6 +11,21 @@ namespace FVNever.Reuse.Tests;
 public class ReuseDirectoryTests
 {
     [Fact]
+    public Task ListCoveredFilesIncludesFilesWithoutMetadata() => DoWithTempDir(async dir =>
+    {
+        await WriteFile(dir, "src/new.cs", "class NewClass {}");
+        await WriteFile(dir, "global.json", "{}");
+        await WriteFile(dir, "global.json.license", "SPDX-License-Identifier: MIT");
+        await WriteFile(dir, "LICENSES/MIT.txt", "License text");
+        await WriteFile(dir, "src/REUSE.toml", "version = 1");
+
+        var files = await ReuseDirectory.ListCoveredFiles(dir);
+
+        Assert.Equal(new[] { dir / "global.json", dir / "src/new.cs" }, files.OrderBy(file => file.Value));
+        Assert.Equal(dir / "global.json", Assert.Single(await ReuseDirectory.ReadEntries(dir)).Path);
+    });
+
+    [Fact]
     public Task LicenseFileTakesPrecedenceOverInlineHeader() => DoWithTempDir(async dir =>
     {
         await WriteFile(dir, "file.cs", """
@@ -116,6 +131,7 @@ public class ReuseDirectoryTests
         var entries = await ReadEntries(dir);
 
         AssertEntry(entries["plain.txt"], ["MIT"], ["2026 Dep5 Holder"]);
+        Assert.Equal(dir / "plain.txt", Assert.Single(await ReuseDirectory.ListCoveredFiles(dir)));
     });
 
     [Fact]

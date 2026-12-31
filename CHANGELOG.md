@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - [#65](https://github.com/ForNeVeR/dotnet-reuse/issues/65): `ReuseFileEntry.UpdateFileContents` now always stores the metadata for `.json` and `.slnx` files in the corresponding `.license` files, unless a `commenter` is passed explicitly.
 
 ### Added
+- [#72](https://github.com/ForNeVeR/dotnet-reuse/issues/72): `ReuseDirectory.ListCoveredFiles` lists the paths considered by `ReadEntries`, including files without metadata.
 - [#66](https://github.com/ForNeVeR/dotnet-reuse/issues/66): `ReuseFileEntry.UpdateFileContents` now generates proper comments for more file types: `.csproj`, `.fs`, `.fsi`, `.fsproj`, `.fsx`, `.js`, `.props`, `.py`, `.sh`, `.targets`, `.toml`, `.ts`, `.yaml`, and `Dockerfile`.
 
 ## [2.0.1] - 2026-12-08

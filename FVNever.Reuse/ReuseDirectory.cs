@@ -19,6 +19,21 @@ namespace FVNever.Reuse;
 public static class ReuseDirectory
 {
     /// <summary>
+    /// Lists the files considered by <see cref="ReadEntries"/>, including those with no licensing information.
+    /// </summary>
+    /// <param name="directory">Absolute path to the base directory to scan.</param>
+    /// <returns>
+    /// A task that produces the absolute paths of the covered files. A sidecar <c>.license</c> file is
+    /// represented by the path of the file it describes.
+    /// </returns>
+    /// <remarks>This operation does not parse file headers, sidecars, <c>REUSE.toml</c> or DEP-5 metadata.</remarks>
+    public static async Task<List<AbsolutePath>> ListCoveredFiles(AbsolutePath directory)
+    {
+        var files = await EnumerateFiles(directory).ConfigureAwait(false);
+        return SelectCoveredFiles(directory, files).ToList();
+    }
+
+    /// <summary>
     /// Reads all REUSE entries discoverable within the specified directory.
     /// </summary>
     /// <param name="directory">Absolute path to the base directory to scan.</param>
@@ -60,8 +75,7 @@ public static class ReuseDirectory
                 "According to the REUSE specification, they must not be used simultaneously.");
 
         var dep5 = await ReadDep5File(directory).ConfigureAwait(false);
-        // According to the spec, REUSE.toml files are not Covered Files, so they are not listed.
-        var coveredFiles = allFiles.Where(file => file.FileName != ReuseTomlFile.FileName);
+        var coveredFiles = SelectCoveredFiles(directory, allFiles);
         var results = await Task.WhenAll(coveredFiles.Select(async file =>
         {
             var localEntry = await ReadLocalEntry(file).ConfigureAwait(false);
@@ -70,6 +84,13 @@ public static class ReuseDirectory
                 : reuseToml.Resolve(file, localEntry);
         })).ConfigureAwait(false);
         return results.Where(x => x != null).ToList()!;
+    }
+
+    private static IEnumerable<AbsolutePath> SelectCoveredFiles(AbsolutePath directory, IEnumerable<AbsolutePath> files)
+    {
+        // Metadata sources are used to resolve entries, but are not themselves covered files.
+        var metadataDirectory = new LocalPath(directory / ".reuse");
+        return files.Where(file => file.FileName != ReuseTomlFile.FileName && !metadataDirectory.IsPrefixOf(file));
     }
 
     private static async Task<ReuseFileEntry?> ReadLocalEntry(AbsolutePath file)
