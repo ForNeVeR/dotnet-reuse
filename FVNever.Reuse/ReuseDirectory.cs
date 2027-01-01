@@ -24,8 +24,8 @@ public static class ReuseDirectory
     /// <param name="directory">Absolute path to the base directory to scan.</param>
     /// <returns>
     /// A task that produces a list of <see cref="ReuseFileEntry"/> values. Each entry corresponds to a file
-    /// for which licensing information was found in-place, in a sidecar <c>.license</c> file, via matching
-    /// <c>REUSE.toml</c> annotations, or via a matching DEP-5 stanza.
+    /// for which licensing information or contributor credits were found. Credits in a file or its
+    /// <c>.license</c> file do not prevent licensing information from being read from other sources.
     /// </returns>
     /// <exception cref="Exception">
     /// A <c>REUSE.toml</c> file is invalid, or both <c>REUSE.toml</c> and <c>.reuse/dep5</c> files are present in the
@@ -65,9 +65,15 @@ public static class ReuseDirectory
         var results = await Task.WhenAll(coveredFiles.Select(async file =>
         {
             var localEntry = await ReadLocalEntry(file).ConfigureAwait(false);
-            return reuseToml.IsEmpty
-                ? localEntry ?? FindDep5Entry(dep5, directory, file)
-                : reuseToml.Resolve(file, localEntry);
+            if (!reuseToml.IsEmpty)
+                return reuseToml.Resolve(file, localEntry);
+            if (localEntry is { HasLicensingInformation: true })
+                return localEntry;
+
+            var fallback = FindDep5Entry(dep5, directory, file);
+            if (fallback == null)
+                return localEntry;
+            return fallback with { Contributors = localEntry?.Contributors ?? [] };
         })).ConfigureAwait(false);
         return results.Where(x => x != null).ToList()!;
     }

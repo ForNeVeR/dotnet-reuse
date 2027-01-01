@@ -38,6 +38,59 @@ public class ReuseDirectoryTests
     });
 
     [Fact]
+    public Task ContributorsDoNotHideSidecarLicenses() => DoWithTempDir(async dir =>
+    {
+        await WriteFile(dir, "file.txt", "SPDX-FileContributor: Inline");
+        await WriteFile(dir, "file.txt.license", """
+            SPDX-FileContributor: Sidecar
+            SPDX-License-Identifier: MIT
+            """);
+
+        var entry = (await ReadEntries(dir))["file.txt"];
+        AssertEntry(entry, ["MIT"], []);
+        Assert.Equal("Sidecar", Assert.Single(entry.Contributors));
+    });
+
+    [Fact]
+    public Task ContributorsDoNotHideDep5Licenses() => DoWithTempDir(async dir =>
+    {
+        await WriteFile(dir, ".reuse/dep5", """
+            Files: *.txt
+            Copyright: 2026 Example
+            License: MIT
+            """);
+        await WriteFile(dir, "file.txt", "SPDX-FileContributor: Alice");
+
+        var entry = (await ReadEntries(dir))["file.txt"];
+        AssertEntry(entry, ["MIT"], ["2026 Example"]);
+        Assert.Equal("Alice", Assert.Single(entry.Contributors));
+    });
+
+    [Theory]
+    [InlineData("closest")]
+    [InlineData("aggregate")]
+    [InlineData("override")]
+    public Task ContributorsAreKeptWithTomlLicenses(string precedence) => DoWithTempDir(async dir =>
+    {
+        await WriteFile(dir, "REUSE.toml", $"""
+            version = 1
+
+            [[annotations]]
+            path = "*.txt"
+            precedence = "{precedence}"
+            SPDX-License-Identifier = "MIT"
+            """);
+        await WriteFile(dir, "file.txt", "SPDX-FileContributor: Alice");
+        await WriteFile(dir, "image.bin", "image");
+        await WriteFile(dir, "image.bin.license", "SPDX-FileContributor: Bob");
+
+        var entries = await ReadEntries(dir);
+        AssertEntry(entries["file.txt"], ["MIT"], []);
+        Assert.Equal("Alice", Assert.Single(entries["file.txt"].Contributors));
+        Assert.Equal("Bob", Assert.Single(entries["image.bin"].Contributors));
+    });
+
+    [Fact]
     public Task ReuseTomlFilesAreApplied() => DoWithTempDir(async dir =>
     {
         await WriteFile(dir, "REUSE.toml", """

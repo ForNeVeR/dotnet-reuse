@@ -29,6 +29,8 @@ foreach (var entry in entries)
         Console.WriteLine($"  - license found: {license}");
     foreach (var copyright in entry.CopyrightNotices)
         Console.WriteLine($"  - copyright found: {copyright}");
+    foreach (var contributor in entry.Contributors)
+        Console.WriteLine($"  - contributor found: {contributor}");
 }
 ```
 <!-- REUSE-IgnoreEnd -->
