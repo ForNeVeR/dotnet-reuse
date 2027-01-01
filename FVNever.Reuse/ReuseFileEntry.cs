@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2024-2026 dotnet-reuse contributors <https://github.com/ForNeVeR/dotnet-reuse>
+// SPDX-FileCopyrightText: 2024-2027 dotnet-reuse contributors <https://github.com/ForNeVeR/dotnet-reuse>
 //
 // SPDX-License-Identifier: MIT
 
@@ -102,7 +102,8 @@ public record ReuseFileEntry(
     /// <summary>
     /// <para>Update the file REUSE headers with the data from this object, replacing the existing headers.</para>
     /// <para>
-    ///     If an adjacent <c>.license</c> file exists, only that file is updated.
+    ///     If an adjacent <c>.license</c> file exists, only that file is updated. If it is a symbolic link, then the
+    ///     target of the link is updated, which affects every file that shares the same target.
     /// </para>
     /// <para>
     ///     This method will try to detect binary files, and automatically put the metadata for them into the
@@ -130,7 +131,7 @@ public record ReuseFileEntry(
     /// The header from a custom commenter is always put at the very beginning of the file, even before a shebang,
     /// an XML declaration, etc.
     /// </param>
-    /// <exception cref="IOException">The file or the destination license file is a symbolic link.</exception>
+    /// <exception cref="IOException">The file is a symbolic link, and not a <c>.license</c> file.</exception>
     /// <exception cref="Exception">
     /// The file type is unknown, and <paramref name="unknownFileTypeBehavior"/> is
     /// <see cref="UnknownFileTypeBehavior.Error"/>; or the <c>.license</c> file to update is not a valid UTF-8 text file.
@@ -150,9 +151,10 @@ public record ReuseFileEntry(
         UnknownFileTypeBehavior unknownFileTypeBehavior,
         ICommenter? commenter = null)
     {
-        RejectLink(Path);
         var licenseFile = GetLicenseFilePath(Path);
         var isLicenseFile = Path.GetExtensionWithoutDot() == "license";
+        if (!isLicenseFile) RejectLink(Path);
+
         if ((!isLicenseFile && licenseFile.ExistsFile())
             || await IsBinaryFile()
             || (commenter is null && DefaultCommenters.ShouldUseLicenseFile(Path)))
@@ -163,7 +165,6 @@ public record ReuseFileEntry(
                     $"Invalid request: file \"{Path}\" is detected as binary. Cannot update the metadata.");
             }
 
-            RejectLink(licenseFile);
             await UpdateFileContents(
                 licenseFile,
                 LicenseIdentifiers,

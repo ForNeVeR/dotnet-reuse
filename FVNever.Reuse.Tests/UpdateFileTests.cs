@@ -19,23 +19,39 @@ public class UpdateFileTests
     ];
 
     [Theory]
-    [InlineData("link.cs", "link.cs")]
-    [InlineData("link.json", "link.json")]
-    [InlineData("data.cs", "data.cs.license")]
-    [InlineData("data.json", "data.json.license")]
-    public Task RefuseUpdateThroughLink(string fileName, string linkName) => DoWithTempDir(async dir =>
+    [InlineData("link.cs")]
+    [InlineData("link.json")]
+    public Task RefuseUpdateThroughLink(string fileName) => DoWithTempDir(async dir =>
     {
         var target = dir / "target.txt";
         await target.WriteAllTextAsync("original");
-        if (fileName != linkName)
-            await (dir / fileName).WriteAllTextAsync("{}");
-        File.CreateSymbolicLink((dir / linkName).Value, "target.txt");
+        File.CreateSymbolicLink((dir / fileName).Value, "target.txt");
 
         var entry = new ReuseFileEntry(dir / fileName, Licenses, Contributors);
         await Assert.ThrowsAsync<IOException>(() => entry.UpdateFileContents(UnknownFileTypeBehavior.Error));
         Assert.Equal("original", await target.ReadAllTextAsync());
-        if (fileName == linkName)
-            Assert.False((dir / $"{fileName}.license").ExistsFile());
+        Assert.False((dir / $"{fileName}.license").ExistsFile());
+    });
+
+    [Theory]
+    [InlineData("data.cs", "data.cs")]
+    [InlineData("data.json", "data.json")]
+    [InlineData("data.cs", "data.cs.license")]
+    public Task LicenseFileIsUpdatedThroughLink(string fileName, string entryName) => DoWithTempDir(async dir =>
+    {
+        var file = dir / fileName;
+        var target = dir / "target.txt";
+        var licenseFile = dir / $"{fileName}.license";
+        await file.WriteAllTextAsync("{}");
+        await target.WriteAllTextAsync("SPDX-FileCopyrightText: None\n\nSPDX-License-Identifier: Apache-2.0\n");
+        File.CreateSymbolicLink(licenseFile.Value, "target.txt");
+
+        var entry = new ReuseFileEntry(dir / entryName, Licenses, Contributors);
+        await entry.UpdateFileContents(UnknownFileTypeBehavior.Error);
+
+        Assert.Equal(PlainTextHeader.TrimEnd(), (await target.ReadAllTextAsync()).TrimEnd());
+        Assert.Equal("target.txt", new FileInfo(licenseFile.Value).LinkTarget);
+        Assert.Equal("{}", await file.ReadAllTextAsync());
     });
 
     [Fact]
