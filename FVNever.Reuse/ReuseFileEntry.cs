@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: MIT
 
 using System.Collections.Immutable;
+using System.Text;
+using System.Text.Unicode;
 using FVNever.Reuse.Commenters;
 using TruePath;
 using TruePath.SystemIo;
@@ -52,7 +54,8 @@ public record ReuseFileEntry(
 
     /// <summary>Credits from <c>SPDX-FileContributor</c> tags, in file order.</summary>
     /// <remarks>
-    /// These credits are collected on read. <see cref="UpdateFileContents(ICommenter)"/> does not write them.
+    /// These credits are collected on read.
+    /// <see cref="UpdateFileContents(UnknownFileTypeBehavior, ICommenter)"/> does not write them.
     /// </remarks>
     public ImmutableArray<string> Contributors { get; init; } = [];
 
@@ -125,7 +128,8 @@ public record ReuseFileEntry(
     /// </para>
     /// <para>
     ///     This method will try to detect binary files, and automatically put the metadata for them into the
-    ///     corresponding <c>.license</c> files.
+    ///     corresponding <c>.license</c> files. Any file that is not valid UTF-8 is treated as binary, because it cannot
+    ///     be written back without losses.
     /// </para>
     /// <para>
     ///     The same applies to the text file types for which a comment header is impossible or impractical:
@@ -138,12 +142,20 @@ public record ReuseFileEntry(
     ///     start of its front matter, they are updated there.
     /// </para>
     /// </summary>
+    /// <param name="unknownFileTypeBehavior">
+    /// What to do if the <paramref name="commenter"/> is not passed, and cannot be chosen by the file type. Has no effect
+    /// if the metadata is written to a <c>.license</c> file.
+    /// </param>
     /// <param name="commenter">
     /// The commenter used to write the metadata into the file itself, for any type of text file. If not passed, it is
     /// chosen by the file type. Has no effect on binary files or files with an existing <c>.license</c> file.
     /// The header from a custom commenter is always put at the very beginning of the file, even before a shebang,
     /// an XML declaration, etc.
     /// </param>
+    /// <exception cref="Exception">
+    /// The file type is unknown, and <paramref name="unknownFileTypeBehavior"/> is
+    /// <see cref="UnknownFileTypeBehavior.Error"/>; or the <c>.license</c> file to update is not a valid UTF-8 text file.
+    /// </exception>
     /// <remarks>
     /// <para>
     ///     Note that this method guarantees correct updates only for quite strict formats of metadata — mostly for the
@@ -155,7 +167,9 @@ public record ReuseFileEntry(
     ///     existing data in the file, but will require manual review of the changes applied.
     /// </para>
     /// </remarks>
-    public async Task UpdateFileContents(ICommenter? commenter = null)
+    public async Task UpdateFileContents(
+        UnknownFileTypeBehavior unknownFileTypeBehavior,
+        ICommenter? commenter = null)
     {
         var licenseFile = GetLicenseFilePath(Path);
         var isLicenseFile = Path.GetExtensionWithoutDot() == "license";
@@ -181,8 +195,16 @@ public record ReuseFileEntry(
             Path,
             LicenseIdentifiers,
             CopyrightNotices,
-            commenter ?? DefaultCommenters.Guess(Path));
+            commenter ?? DefaultCommenters.Guess(Path) ?? GetFallbackCommenter(unknownFileTypeBehavior));
     }
+
+    private ICommenter GetFallbackCommenter(UnknownFileTypeBehavior behavior) => behavior switch
+    {
+        UnknownFileTypeBehavior.PlainText => new PlainTextCommenter(),
+        UnknownFileTypeBehavior.Error => throw new Exception(
+            $"Unknown type of file \"{Path}\". Cannot update the metadata without an explicitly passed commenter."),
+        _ => throw new ArgumentOutOfRangeException(nameof(behavior), behavior, "Unknown behavior value.")
+    };
 
     /// <summary>
     /// Combines multiple <see cref="ReuseFileEntry"/> values into a single set by preserving relative order and removing duplicates.
@@ -212,7 +234,7 @@ public record ReuseFileEntry(
     {
         // TODO: Improve this detection: read only first several kibibytes of the file.
         var data = await Path.ReadAllBytesAsync();
-        return data.Any(x => x == 0);
+        return data.Any(x => x == 0) || !Utf8.IsValid(data);
     }
 
     private static async Task UpdateFileContents(
@@ -221,22 +243,32 @@ public record ReuseFileEntry(
         IEnumerable<CopyrightNotice> copyrightNotices,
         ICommenter commenter)
     {
-        var newContent = await GenerateContent(path, licenseIdentifiers, copyrightNotices, commenter);
-        await path.WriteAllTextAsync(newContent);
+        if (!path.Exists())
+        {
+            await path.WriteAllTextAsync(commenter.GenerateHeader(copyrightNotices, licenseIdentifiers));
+            return;
+        }
+
+        var data = await path.ReadAllBytesAsync();
+        if (!Utf8.IsValid(data))
+        {
+            throw new Exception($"File \"{path}\" is not valid UTF-8. Cannot update the metadata.");
+        }
+
+        var byteOrderMark = Encoding.UTF8.GetPreamble();
+        if (!data.AsSpan().StartsWith(byteOrderMark)) byteOrderMark = [];
+
+        var currentContent = Encoding.UTF8.GetString(data.AsSpan(byteOrderMark.Length));
+        var newContent = UpdateContent(currentContent, licenseIdentifiers, copyrightNotices, commenter);
+        await path.WriteAllBytesAsync([..byteOrderMark, ..Encoding.UTF8.GetBytes(newContent)]);
     }
 
-    private static async Task<string> GenerateContent(
-        AbsolutePath path,
+    private static string UpdateContent(
+        string currentContent,
         IEnumerable<string> licenseIdentifiers,
         IEnumerable<CopyrightNotice> copyrightNotices,
         ICommenter commenter)
     {
-        if (!path.Exists())
-        {
-            return commenter.GenerateHeader(copyrightNotices, licenseIdentifiers);
-        }
-
-        var currentContent = await path.ReadAllTextAsync();
         return commenter is CommenterBase builtInCommenter
             ? builtInCommenter.UpdateHeader(currentContent, copyrightNotices, licenseIdentifiers)
             : commenter.GenerateHeader(copyrightNotices, licenseIdentifiers) + commenter.RemoveHeader(currentContent);

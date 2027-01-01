@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 using System.Collections.Immutable;
+using System.Text;
 using FVNever.Reuse.Commenters;
 using TruePath;
 using TruePath.SystemIo;
@@ -99,6 +100,65 @@ public class UpdateFileTests
         SPDX-License-Identifier: MIT
         """);
 
+    [Fact]
+    public Task ByteOrderMarkIsPreserved() => DoWithTempDir(async dir =>
+    {
+        var entry = new ReuseFileEntry(dir / "file.cs", Licenses, Contributors);
+        await entry.Path.WriteAllBytesAsync([..Encoding.UTF8.Preamble, .."// é"u8]);
+
+        // The second update should find the header written by the first one.
+        for (var i = 0; i < 2; ++i)
+        {
+            await entry.UpdateFileContents(UnknownFileTypeBehavior.Error);
+            byte[] expected =
+            [
+                ..Encoding.UTF8.Preamble,
+                .."// SPDX-FileCopyrightText: Friedrich von Never <friedrich@fornever.me>\n"u8,
+                .."//\n// SPDX-License-Identifier: MIT\n// é"u8
+            ];
+            Assert.Equal(expected, await entry.Path.ReadAllBytesAsync());
+        }
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task FileThatIsNotUtf8IsNotModified(bool useCommenter) => DoWithTempDir(async dir =>
+    {
+        var file = dir / "file.cs";
+        var content = Encoding.Latin1.GetBytes("// é\n");
+        await file.WriteAllBytesAsync(content);
+
+        var entry = new ReuseFileEntry(file, Licenses, Contributors);
+        await entry.UpdateFileContents(UnknownFileTypeBehavior.Error, useCommenter ? new TestCommenter() : null);
+
+        Assert.Equal(content, await file.ReadAllBytesAsync());
+        Assert.Equal(
+            """
+            SPDX-FileCopyrightText: Friedrich von Never <friedrich@fornever.me>
+
+            SPDX-License-Identifier: MIT
+
+            """.ReplaceLineEndings("\n"),
+            await (dir / "file.cs.license").ReadAllTextAsync());
+    });
+
+    [Theory]
+    [InlineData("file.png")]
+    [InlineData("file.png.license")]
+    public Task LicenseFileThatIsNotUtf8IsNotModified(string fileName) => DoWithTempDir(async dir =>
+    {
+        await (dir / "file.png").WriteAllBytesAsync([0]);
+        var licenseFile = dir / "file.png.license";
+        var content = Encoding.Latin1.GetBytes("SPDX-FileCopyrightText: José\n");
+        await licenseFile.WriteAllBytesAsync(content);
+
+        var entry = new ReuseFileEntry(dir / fileName, Licenses, Contributors);
+        await Assert.ThrowsAnyAsync<Exception>(() => entry.UpdateFileContents(UnknownFileTypeBehavior.Error));
+
+        Assert.Equal(content, await licenseFile.ReadAllBytesAsync());
+    });
+
     [Theory]
     [InlineData("file.fs")]
     [InlineData("file.fsi")]
@@ -157,7 +217,7 @@ public class UpdateFileTests
         await file.WriteAllBytesAsync(bytes);
 
         var entry = new ReuseFileEntry(file, Licenses, Contributors);
-        await entry.UpdateFileContents();
+        await entry.UpdateFileContents(UnknownFileTypeBehavior.Error);
 
         Assert.Equal(bytes, await entry.Path.ReadAllBytesAsync());
         var licenseFile = file.Parent!.Value / "file.png.license";
@@ -179,6 +239,7 @@ public class UpdateFileTests
     [InlineData("file.slnx", "SPDX-FileCopyrightText: None\n\nSPDX-License-Identifier: Apache-2.0\n")]
     [InlineData("file.cs", "SPDX-License-Identifier: Apache-2.0\n")]
     [InlineData("Dockerfile", "")]
+    [InlineData("file.unknown", "")]
     public Task UpdateFileWithLicenseFile(string fileName, string? existingLicense) => DoWithTempDir(async dir =>
     {
         var file = dir / fileName;
@@ -188,7 +249,7 @@ public class UpdateFileTests
         if (existingLicense != null)
             await licenseFile.WriteAllTextAsync(existingLicense);
 
-        await new ReuseFileEntry(file, Licenses, Contributors).UpdateFileContents();
+        await new ReuseFileEntry(file, Licenses, Contributors).UpdateFileContents(UnknownFileTypeBehavior.Error);
 
         Assert.Equal(bytes, await file.ReadAllBytesAsync());
         Assert.Equal(
@@ -203,12 +264,13 @@ public class UpdateFileTests
     [Theory]
     [InlineData("file.json")]
     [InlineData("file.slnx")]
+    [InlineData("file.unknown")]
     public Task ExplicitCommenterTakesPriorityOverFileType(string fileName) => DoWithTempDir(async dir =>
     {
         var file = dir / fileName;
         await file.WriteAllTextAsync("content");
 
-        await new ReuseFileEntry(file, Licenses, Contributors).UpdateFileContents(new TestCommenter());
+        await new ReuseFileEntry(file, Licenses, Contributors).UpdateFileContents(UnknownFileTypeBehavior.Error, new TestCommenter());
 
         Assert.Equal("header\ncontent", await file.ReadAllTextAsync());
         Assert.False((dir / $"{fileName}.license").ExistsFile());
@@ -222,12 +284,56 @@ public class UpdateFileTests
         await (dir / "file.cs.license").WriteAllTextAsync("SPDX-License-Identifier: Apache-2.0\n");
         var entry = new ReuseFileEntry(file, Licenses, Contributors);
 
-        await entry.UpdateFileContents(new TestCommenter());
+        await entry.UpdateFileContents(UnknownFileTypeBehavior.Error, new TestCommenter());
 
         Assert.Equal(OldSlashHeader + "class A;", await file.ReadAllTextAsync());
         Assert.Equal(entry, Assert.Single(await ReuseDirectory.ReadEntries(dir)));
     });
 
+    [Theory]
+    [InlineData("file.unknown")]
+    [InlineData("file")]
+    public Task UnknownFileTypeIsUpdatedAsPlainText(string fileName) => DoWithTempDir(async dir =>
+    {
+        var file = dir / fileName;
+        await file.WriteAllTextAsync("content");
+
+        await new ReuseFileEntry(file, Licenses, Contributors).UpdateFileContents(UnknownFileTypeBehavior.PlainText);
+
+        Assert.Equal(PlainTextHeader + "content", await file.ReadAllTextAsync());
+        Assert.False((dir / $"{fileName}.license").ExistsFile());
+    });
+
+    [Theory]
+    [InlineData("file.unknown")]
+    [InlineData("file")]
+    public Task UnknownFileTypeIsNotModifiedOnError(string fileName) => DoWithTempDir(async dir =>
+    {
+        var file = dir / fileName;
+        await file.WriteAllTextAsync("content");
+        var entry = new ReuseFileEntry(file, Licenses, Contributors);
+
+        var exception = await Assert.ThrowsAsync<Exception>(
+            () => entry.UpdateFileContents(UnknownFileTypeBehavior.Error));
+
+        Assert.Contains(file.Value, exception.Message);
+        Assert.Equal("content", await file.ReadAllTextAsync());
+        Assert.False((dir / $"{fileName}.license").ExistsFile());
+    });
+
+    [Fact]
+    public Task LicenseFileIsNotAnUnknownFileType() => DoWithTempDir(async dir =>
+    {
+        var file = dir / "file.unknown.license";
+        await file.WriteAllTextAsync("SPDX-License-Identifier: Apache-2.0\n");
+
+        await new ReuseFileEntry(file, Licenses, Contributors).UpdateFileContents(UnknownFileTypeBehavior.Error);
+
+        Assert.Equal(PlainTextHeader.TrimEnd(), (await file.ReadAllTextAsync()).TrimEnd());
+    });
+
+    private const string PlainTextHeader =
+        "SPDX-FileCopyrightText: Friedrich von Never <friedrich@fornever.me>\n\nSPDX-License-Identifier: MIT\n";
     private const string HashHeader =
         "# SPDX-FileCopyrightText: Friedrich von Never <friedrich@fornever.me>\n#\n# SPDX-License-Identifier: MIT\n";
     private const string SlashHeader =
@@ -347,7 +453,7 @@ public class UpdateFileTests
         for (var i = 0; i < 2; ++i)
         {
             var entry = await ReuseFileEntry.ReadFromFile(file);
-            await entry!.UpdateFileContents();
+            await entry!.UpdateFileContents(UnknownFileTypeBehavior.Error);
             Assert.Equal(
                 $"{start}\nSPDX-FileCopyrightText: 2020 X\n\nSPDX-License-Identifier: MIT\n{end}\ncontent",
                 await file.ReadAllTextAsync());
@@ -365,7 +471,7 @@ public class UpdateFileTests
         // The second update should find the header written by the first one.
         for (var i = 0; i < 2; ++i)
         {
-            await entry.UpdateFileContents();
+            await entry.UpdateFileContents(UnknownFileTypeBehavior.Error);
             Assert.Equal(expectedContent.TrimEnd(), (await entry.Path.ReadAllTextAsync()).TrimEnd());
         }
     });
@@ -386,7 +492,7 @@ public class UpdateFileTests
     {
         var entry = entryGenerator(tempDir);
         await entry.Path.WriteAllTextAsync(initContent);
-        await entry.UpdateFileContents();
+        await entry.UpdateFileContents(UnknownFileTypeBehavior.Error);
         var resultContent = await entry.Path.ReadAllTextAsync();
         Assert.Equal(
             expectedContent.ReplaceLineEndings("\n").TrimEnd(),

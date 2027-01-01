@@ -10,18 +10,21 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [Unreleased] (3.0.0)
+### Changed
+- **(Breaking change!)** [#67](https://github.com/ForNeVeR/dotnet-reuse/issues/67): `ReuseFileEntry.UpdateFileContents` now has a required parameter `unknownFileTypeBehavior` that specifies what to do with a file of an unknown type if no `commenter` is passed. Pass `UnknownFileTypeBehavior.PlainText` to keep the old behavior.
+- [#65](https://github.com/ForNeVeR/dotnet-reuse/issues/65): `ReuseFileEntry.UpdateFileContents` now always stores the metadata for `.json` and `.slnx` files in the corresponding `.license` files, unless a `commenter` is passed explicitly.
+
 ### Fixed
-- [#68](https://github.com/ForNeVeR/dotnet-reuse/issues/68) – `ReuseDirectory.ReadEntries` and `ReuseFileEntry.UpdateFileContents` now use an existing `.license` file in preference to the original file's header.
+- [#68](https://github.com/ForNeVeR/dotnet-reuse/issues/68) – `ReuseDirectory.ReadEntries` and `ReuseFileEntry.UpdateFileContents` now use an existing `.license` file in preference to the original file's header. Thanks to @PureWhite202!
 - [#70](https://github.com/ForNeVeR/dotnet-reuse/issues/70): `ReuseFileEntry.UpdateFileContents` now keeps a shebang, an XML declaration, YAML front matter of a Markdown file, a Python encoding declaration, or Dockerfile parser directives at the beginning of the file, and inserts or replaces the header after them.
 - `ReuseFileEntry.UpdateFileContents` no longer removes the code that mentions copyright at the beginning of the file, and no longer breaks unrelated multi-line comments there.
-
-### Changed
-- [#65](https://github.com/ForNeVeR/dotnet-reuse/issues/65): `ReuseFileEntry.UpdateFileContents` now always stores the metadata for `.json` and `.slnx` files in the corresponding `.license` files, unless a `commenter` is passed explicitly.
+- [#69](https://github.com/ForNeVeR/dotnet-reuse/issues/69): `ReuseFileEntry.UpdateFileContents` now keeps the UTF-8 BOM, and no longer corrupts text files in other encodings: they are not modified, and their metadata is stored in the corresponding `.license` files. Thanks to @arthurMPBBY!
 
 ### Added
 - [#23](https://github.com/ForNeVeR/dotnet-reuse/issues/23): Read `SPDX-FileContributor` credits from files and their `.license` files into `ReuseFileEntry.Contributors` and `ReuseCombinedEntry.Contributors`.
 - [#66](https://github.com/ForNeVeR/dotnet-reuse/issues/66): `ReuseFileEntry.UpdateFileContents` now generates proper comments for more file types: `.csproj`, `.fs`, `.fsi`, `.fsproj`, `.fsx`, `.js`, `.props`, `.py`, `.sh`, `.targets`, `.toml`, `.ts`, `.yaml`, and `Dockerfile`.
+- [#67](https://github.com/ForNeVeR/dotnet-reuse/issues/67): new enum `UnknownFileTypeBehavior`, to either write the header as plain text or throw an exception if the file type is unknown.
 
 ## [2.0.1] - 2026-12-08
 ### Fixed
