@@ -99,15 +99,15 @@ public static class ReuseDirectory
             IgnoreInaccessible = false
         };
         var files = new FileSystemEnumerable<FileInfo>(
-            directory.Value, (ref FileSystemEntry entry) => (FileInfo)entry.ToFileSystemInfo(), options)
+            directory.Value, (ref entry) => (FileInfo)entry.ToFileSystemInfo(), options)
         {
-            ShouldIncludePredicate = (ref FileSystemEntry entry) => !entry.IsDirectory && !entry.FileName.SequenceEqual(".git"),
-            ShouldRecursePredicate = (ref FileSystemEntry entry) =>
-                !entry.Attributes.HasFlag(FileAttributes.ReparsePoint) && !entry.FileName.SequenceEqual(".git")
+            ShouldIncludePredicate = (ref entry) => !entry.IsDirectory && entry.FileName is not ".git",
+            ShouldRecursePredicate = (ref entry) =>
+                entry.FileName is not ".git" && !IsLink(entry.ToFileSystemInfo())
         };
 
         var dep5Path = directory / ".reuse/dep5";
-        var hasDep5 = false;
+        var hasDep5 = dep5Path.ExistsFile(); // not found by the enumeration if .reuse is a link
         var hasToml = false;
         var coveredFiles = new List<AbsolutePath>();
         var tomlFiles = new List<AbsolutePath>();
@@ -115,10 +115,7 @@ public static class ReuseDirectory
         {
             var path = new AbsolutePath(file.FullName);
             if (path == dep5Path)
-            {
-                hasDep5 = true;
                 continue;
-            }
 
             // Ignoring a TOML file suppresses its annotations but not a conflict with DEP5.
             var isToml = file.Name == ReuseTomlFile.FileName;
@@ -127,7 +124,7 @@ public static class ReuseDirectory
                 continue;
             if (isToml)
                 tomlFiles.Add(path);
-            else if (!file.Attributes.HasFlag(FileAttributes.ReparsePoint) && file.Length != 0
+            else if (!IsLink(file) && file.Length != 0
                      && !file.Name.EndsWith(".license") && file.Name != "LICENSE.txt"
                      && path.Parent?.FileName != "LICENSES") // TODO[#21]: Verify with the spec
                 coveredFiles.Add(path);
@@ -140,6 +137,13 @@ public static class ReuseDirectory
 
         return (coveredFiles, tomlFiles, hasDep5 ? dep5Path : null);
     }
+
+    /// <remarks>
+    /// On Windows, not every reparse point is a link: e.g., deduplicated files and virtual file system placeholders are
+    /// reparse points as well, but should be treated as regular files.
+    /// </remarks>
+    private static bool IsLink(FileSystemInfo entry) =>
+        entry.Attributes.HasFlag(FileAttributes.ReparsePoint) && entry.LinkTarget != null;
 
     private static async Task<List<DebianCopyrightFilesEntry>> ReadDep5File(AbsolutePath dep5Path)
     {

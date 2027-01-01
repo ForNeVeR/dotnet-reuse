@@ -207,6 +207,33 @@ public class ReuseDirectoryTests
     });
 
     [Fact]
+    public Task Dep5IsAppliedFromLinkedReuseDirectory() => DoWithTempDir(async dir =>
+    {
+        await WriteFile(dir, "shared/dep5", """
+            Files: *.txt
+            Copyright: 2026 Dep5 Holder
+            License: MIT
+            """);
+        Directory.CreateSymbolicLink((dir / ".reuse").Value, "shared");
+        await WriteFile(dir, "plain.txt", "Nothing here.");
+
+        var entries = await ReadEntries(dir);
+
+        AssertEntry(entries["plain.txt"], ["MIT"], ["2026 Dep5 Holder"]);
+    });
+
+    [Fact]
+    public Task Dep5FromLinkedReuseDirectoryConflictsWithReuseToml() => DoWithTempDir(async dir =>
+    {
+        await WriteFile(dir, "shared/dep5", "Files: *\nLicense: MIT\n");
+        Directory.CreateSymbolicLink((dir / ".reuse").Value, "shared");
+        await WriteFile(dir, "REUSE.toml", "version = 1");
+
+        var exception = await Assert.ThrowsAnyAsync<Exception>(() => ReuseDirectory.ReadEntries(dir));
+        Assert.Contains("must not be used simultaneously", exception.Message);
+    });
+
+    [Fact]
     public Task Dep5ConflictsWithRootReuseToml() => DoWithTempDir(async dir =>
     {
         await WriteFile(dir, ".reuse/dep5", "Files: *\nLicense: MIT\n");
