@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2024-2026 Friedrich von Never <friedrich@fornever.me>
+// SPDX-FileCopyrightText: 2024-2027 dotnet-reuse contributors <https://github.com/ForNeVeR/dotnet-reuse>
 //
 // SPDX-License-Identifier: MIT
 
@@ -120,12 +120,12 @@ public static class ReuseDirectory
             // Ignoring a TOML file suppresses its annotations but not a conflict with DEP5.
             var isToml = file.Name == ReuseTomlFile.FileName;
             hasToml |= isToml;
-            if (parser != null && !parser.Accepts(Path.GetRelativePath(directory.Value, file.FullName)))
+            if (parser != null && !parser.Accepts(path.RelativeTo(directory).Value))
                 continue;
             if (isToml)
                 tomlFiles.Add(path);
             else if (!IsLink(file) && file.Length != 0
-                     && !file.Name.EndsWith(".license") && file.Name != "LICENSE.txt"
+                     && path.GetExtensionWithDot() != ".license" && path.FileName != "LICENSE.txt"
                      && path.Parent?.FileName != "LICENSES") // TODO[#21]: Verify with the spec
                 coveredFiles.Add(path);
         }
