@@ -414,15 +414,21 @@ public class UpdateFileTests
             content,
             (isWindowsLineEnding ? ToWindowsLineEndings(SlashHeader) : SlashHeader) + content);
 
-    [Fact]
-    public Task HeaderFromCustomCommenterUsesLineEndingsOfFile() => DoWithTempDir(async dir =>
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public Task HeaderFromCustomCommenterUsesLineEndingsOfFile(string newLine) => DoWithTempDir(async dir =>
     {
         var file = dir / "file.cs";
-        await file.WriteAllTextAsync("content\r\n");
+        await file.WriteAllTextAsync($"content{newLine}");
+        var entry = new ReuseFileEntry(file, Licenses, Contributors);
 
-        await new ReuseFileEntry(file, Licenses, Contributors).UpdateFileContents(UnknownFileTypeBehavior.Error, new TestCommenter());
-
-        Assert.Equal("header\r\ncontent\r\n", await file.ReadAllTextAsync());
+        // The second update should find the header written by the first one.
+        for (var i = 0; i < 2; ++i)
+        {
+            await entry.UpdateFileContents(UnknownFileTypeBehavior.Error, new TestCommenter());
+            Assert.Equal($"header{newLine}content{newLine}", await file.ReadAllTextAsync());
+        }
     });
 
     public static TheoryData<string, string, string, string, bool> FileEnds()
@@ -577,7 +583,16 @@ public class UpdateFileTests
             IEnumerable<CopyrightNotice> copyrightNotices,
             IEnumerable<string> licenseIdentifiers) => "header\n";
 
-        public string RemoveHeader(string currentContent) => currentContent;
+        public string RemoveHeader(string currentContent)
+        {
+            foreach (var header in new[] { "header\n", "header\r\n" })
+            {
+                if (currentContent.StartsWith(header, StringComparison.Ordinal))
+                    return currentContent[header.Length..];
+            }
+
+            return currentContent;
+        }
     }
 
     private static Task DoTest(
