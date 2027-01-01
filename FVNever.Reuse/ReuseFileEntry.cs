@@ -120,12 +120,21 @@ public record ReuseFileEntry(
     ///     start of its front matter, they are updated there.
     /// </para>
     /// </summary>
+    /// <param name="unknownFileTypeBehavior">
+    /// What to do if the <paramref name="commenter"/> is not passed, and cannot be chosen by the file type. Has no effect
+    /// if the metadata is written to a <c>.license</c> file.
+    /// </param>
     /// <param name="commenter">
     /// The commenter used to write the metadata into the file itself, for any type of text file. If not passed, it is
     /// chosen by the file type. Has no effect on binary files or files with an existing <c>.license</c> file.
     /// The header from a custom commenter is always put at the very beginning of the file, even before a shebang,
     /// an XML declaration, etc.
     /// </param>
+    /// <exception cref="IOException">The file or the destination license file is a symbolic link.</exception>
+    /// <exception cref="Exception">
+    /// The file type is unknown, and <paramref name="unknownFileTypeBehavior"/> is
+    /// <see cref="UnknownFileTypeBehavior.Error"/>; or the <c>.license</c> file to update is not a valid UTF-8 text file.
+    /// </exception>
     /// <remarks>
     /// <para>
     ///     Note that this method guarantees correct updates only for quite strict formats of metadata — mostly for the
@@ -137,8 +146,9 @@ public record ReuseFileEntry(
     ///     existing data in the file, but will require manual review of the changes applied.
     /// </para>
     /// </remarks>
-    /// <exception cref="IOException">The file or the destination license file is a symbolic link.</exception>
-    public async Task UpdateFileContents(ICommenter? commenter = null)
+    public async Task UpdateFileContents(
+        UnknownFileTypeBehavior unknownFileTypeBehavior,
+        ICommenter? commenter = null)
     {
         RejectLink(Path);
         var licenseFile = GetLicenseFilePath(Path);
@@ -166,8 +176,16 @@ public record ReuseFileEntry(
             Path,
             LicenseIdentifiers,
             CopyrightNotices,
-            commenter ?? DefaultCommenters.Guess(Path));
+            commenter ?? DefaultCommenters.Guess(Path) ?? GetFallbackCommenter(unknownFileTypeBehavior));
     }
+
+    private ICommenter GetFallbackCommenter(UnknownFileTypeBehavior behavior) => behavior switch
+    {
+        UnknownFileTypeBehavior.PlainText => new PlainTextCommenter(),
+        UnknownFileTypeBehavior.Error => throw new Exception(
+            $"Unknown type of file \"{Path}\". Cannot update the metadata without an explicitly passed commenter."),
+        _ => throw new ArgumentOutOfRangeException(nameof(behavior), behavior, "Unknown behavior value.")
+    };
 
     /// <summary>
     /// Combines multiple <see cref="ReuseFileEntry"/> values into a single set by preserving relative order and removing duplicates.

@@ -21,7 +21,9 @@ internal static class DefaultCommenters
         _ => false
     };
 
-    public static ICommenter Guess(LocalPath path)
+    /// <summary>Chooses a commenter by the file type.</summary>
+    /// <returns>The commenter, or <c>null</c> if the file type is unknown.</returns>
+    public static ICommenter? Guess(LocalPath path)
     {
         if (path.FileName == "Dockerfile") return new DockerfileCommenter();
 
@@ -42,6 +44,7 @@ internal static class DefaultCommenters
             "gitignore" => new HashCommenter(),
             "html" => new XmlCommenter(),
             "js" => new CPlusPlusStyleCommenter(),
+            "license" => new PlainTextCommenter(),
             "md" => new MarkdownCommenter(),
             "plugins" => new HashCommenter(), // https://www.playframework.com/documentation/2.3.4/ScalaPlugins
             "properties" => new HashCommenter(),
@@ -56,10 +59,11 @@ internal static class DefaultCommenters
             "targets" => new XmlCommenter(),
             "toml" => new HashCommenter(),
             "ts" => new CPlusPlusStyleCommenter(),
+            "txt" => new PlainTextCommenter(),
             "xml" => new XmlCommenter(),
             "yaml" => new HashCommenter(),
             "yml" => new HashCommenter(),
-            _ => new PlainTextCommenter()
+            _ => null
         };
     }
 }
