@@ -1,5 +1,5 @@
 <!--
-SPDX-FileCopyrightText: 2024-2026 Friedrich von Never <friedrich@fornever.me>
+SPDX-FileCopyrightText: 2024-2027 dotnet-reuse contributors <https://github.com/ForNeVeR/dotnet-reuse>
 
 SPDX-License-Identifier: MIT
 -->
@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Changed
 - **(Breaking change!)** [#67](https://github.com/ForNeVeR/dotnet-reuse/issues/67): `ReuseFileEntry.UpdateFileContents` now has a required parameter `unknownFileTypeBehavior` that specifies what to do with a file of an unknown type if no `commenter` is passed. Pass `UnknownFileTypeBehavior.PlainText` to keep the old behavior.
 - [#65](https://github.com/ForNeVeR/dotnet-reuse/issues/65): `ReuseFileEntry.UpdateFileContents` now always stores the metadata for `.json` and `.slnx` files in the corresponding `.license` files, unless a `commenter` is passed explicitly.
+- A `.gitignore` file that is a symbolic link is no longer applied, same as in Git.
 
 ### Fixed
 - [#68](https://github.com/ForNeVeR/dotnet-reuse/issues/68) – `ReuseDirectory.ReadEntries` and `ReuseFileEntry.UpdateFileContents` now use an existing `.license` file in preference to the original file's header. Thanks to @PureWhite202!

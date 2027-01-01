@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 Friedrich von Never <friedrich@fornever.me>
+// SPDX-FileCopyrightText: 2026-2027 dotnet-reuse contributors <https://github.com/ForNeVeR/dotnet-reuse>
 //
 // SPDX-License-Identifier: MIT
 
@@ -111,6 +111,20 @@ public class ReuseDirectoryTests
         Assert.Equal(!useGitignore, entries.ContainsKey("ignored.cs"));
         Assert.DoesNotContain("alias.cs", entries.Keys);
         Assert.DoesNotContain("alias/file.cs", entries.Keys);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task LinkedGitignoreIsNotApplied(bool link) => DoWithTempDir(async dir =>
+    {
+        // Git doesn't follow a symbolic link in place of a .gitignore file, see https://git-scm.com/docs/gitignore#_notes
+        await WriteMetadata(dir, ".gitignore", "file.cs\n", link);
+        await WriteFile(dir, "file.cs", "// SPDX-License-Identifier: MIT\n");
+
+        var entries = await ReadEntries(dir);
+
+        Assert.Equal(link, entries.ContainsKey("file.cs"));
     });
 
     [Fact]
