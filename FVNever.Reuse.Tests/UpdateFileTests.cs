@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2025-2026 Friedrich von Never <friedrich@fornever.me>
+// SPDX-FileCopyrightText: 2025-2027 dotnet-reuse contributors <https://github.com/ForNeVeR/dotnet-reuse>
 //
 // SPDX-License-Identifier: MIT
 
