@@ -365,7 +365,7 @@ public class UpdateFileTests
 
         await new ReuseFileEntry(file, Licenses, Contributors).UpdateFileContents(UnknownFileTypeBehavior.Error);
 
-        Assert.Equal(PlainTextHeader.TrimEnd(), (await file.ReadAllTextAsync()).TrimEnd());
+        Assert.Equal(PlainTextHeader, await file.ReadAllTextAsync());
     });
 
     private const string PlainTextHeader =
@@ -383,6 +383,9 @@ public class UpdateFileTests
     private const string OldHashHeader = "# SPDX-FileCopyrightText: None\n#\n# SPDX-License-Identifier: Apache-2.0\n";
     private const string OldSlashHeader = "// SPDX-FileCopyrightText: None\n//\n// SPDX-License-Identifier: Apache-2.0\n";
     private const string OldXmlHeader = "<!--\nSPDX-FileCopyrightText: None\n\nSPDX-License-Identifier: Apache-2.0\n-->\n";
+
+    private const string OldCssHeader = "/*\nSPDX-FileCopyrightText: None\n\nSPDX-License-Identifier: Apache-2.0\n*/\n";
+    private const string OldPlainTextHeader = "SPDX-FileCopyrightText: None\n\nSPDX-License-Identifier: Apache-2.0\n";
 
     private const string FrontMatter = "---\ntitle: x\n---\n";
     private const string DockerDirectives = "# syntax=docker/dockerfile:1\n# Escape = `\n";
@@ -419,12 +422,106 @@ public class UpdateFileTests
     // Python encoding declaration:
     [InlineData("file.py", "# -*- coding: utf-8 -*-\npass", "# -*- coding: utf-8 -*-\n" + HashHeader + "pass")]
     [InlineData("file.py", "#!/bin/py\n# coding=utf-8\n" + OldHashHeader + "pass", "#!/bin/py\n# coding=utf-8\n" + HashHeader + "pass")]
-    // Windows line endings:
-    [InlineData("file.sh", "#!/bin/sh\r\n\r\n# SPDX-License-Identifier: X\r\necho", "#!/bin/sh\r\n\r\n" + HashHeader + "echo")]
-    [InlineData("file.xml", "<?xml version=\"1.0\"?>\r\n<a/>", "<?xml version=\"1.0\"?>\r\n" + XmlHeader + "<a/>")]
-    [InlineData("file.md", "---\r\ntitle: x\r\n---\r\ntext", "---\r\ntitle: x\r\n---\r\n" + XmlHeader + "text")]
     public Task PrologIsPreserved(string fileName, string initContent, string expectedContent) =>
         DoTestWithTwoUpdates(fileName, initContent, expectedContent);
+
+    [Theory]
+    [InlineData("file.sh", "#!/bin/sh\n\n# SPDX-License-Identifier: X\necho", "#!/bin/sh\n\n" + HashHeader + "echo")]
+    [InlineData("file.xml", "<?xml version=\"1.0\"?>\n<a/>", "<?xml version=\"1.0\"?>\n" + XmlHeader + "<a/>")]
+    [InlineData("file.xml", "<?xml version=\"1.0\"?><a/>\n", "<?xml version=\"1.0\"?>\n" + XmlHeader + "<a/>\n")]
+    [InlineData("file.md", FrontMatter + "text", FrontMatter + XmlHeader + "text")]
+    [InlineData("file.md", "---\n" + OldHashHeader + "title: x\n---\ntext\n", "---\n" + HashHeader + "title: x\n---\ntext\n")]
+    // A comment block that is only partially removed:
+    [InlineData("file.xml", "<!-- Copyright 2020 X\nText -->\n<a/>\n", XmlHeader + "<!--\nText -->\n<a/>\n")]
+    [InlineData("file.css", "/* Copyright 2020 X\nText */\na {}\n", CssHeader + "/*\nText */\na {}\n")]
+    [InlineData("file.cs", OldSlashHeader + "\nclass A;\n", SlashHeader + "\nclass A;\n")]
+    [InlineData("file.png.license", "SPDX-License-Identifier: X\n", PlainTextHeader)]
+    public Task WindowsLineEndingsArePreserved(string fileName, string initContent, string expectedContent) =>
+        DoTestWithTwoUpdates(fileName, ToWindowsLineEndings(initContent), ToWindowsLineEndings(expectedContent));
+
+    [Theory]
+    [InlineData("a\r\nb\nc\n", true)]
+    [InlineData("a\nb\r\nc\r\n", false)]
+    [InlineData("a\rb\u2028c\f", false)]
+    [InlineData("a", false)]
+    public Task HeaderUsesFirstLineEndingOfFile(string content, bool isWindowsLineEnding) =>
+        DoTestWithTwoUpdates(
+            "file.cs",
+            content,
+            (isWindowsLineEnding ? ToWindowsLineEndings(SlashHeader) : SlashHeader) + content);
+
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public Task HeaderFromCustomCommenterUsesLineEndingsOfFile(string newLine) => DoWithTempDir(async dir =>
+    {
+        var file = dir / "file.cs";
+        await file.WriteAllTextAsync($"content{newLine}");
+        var entry = new ReuseFileEntry(file, Licenses, Contributors);
+
+        // The second update should find the header written by the first one.
+        for (var i = 0; i < 2; ++i)
+        {
+            await entry.UpdateFileContents(UnknownFileTypeBehavior.Error, new TestCommenter());
+            Assert.Equal($"header{newLine}content{newLine}", await file.ReadAllTextAsync());
+        }
+    });
+
+    public static TheoryData<string, string, string, string, bool> FileEnds()
+    {
+        var data = new TheoryData<string, string, string, string, bool>();
+        (string FileName, string OldHeader, string Header)[] fileTypes =
+        [
+            ("file.cs", OldSlashHeader, SlashHeader),
+            ("file.xml", OldXmlHeader, XmlHeader),
+            ("file.css", OldCssHeader, CssHeader),
+            ("file.txt", OldPlainTextHeader, PlainTextHeader)
+        ];
+        foreach (var (fileName, oldHeader, header) in fileTypes)
+        foreach (var existingHeader in new[] { "", oldHeader })
+        foreach (var content in new[] { "", "\n", "\n\n\n", "content", "content\n", "content\n\n\n" })
+        foreach (var useWindowsLineEndings in new[] { false, true })
+        {
+            // No line endings to detect in such a file:
+            if (useWindowsLineEndings && !(existingHeader + content).Contains('\n')) continue;
+            data.Add(fileName, existingHeader, header, content, useWindowsLineEndings);
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(FileEnds))]
+    public Task EndOfFileIsPreserved(string fileName, string oldHeader, string header, string content, bool useWindowsLineEndings)
+    {
+        var initContent = oldHeader + content;
+        var expectedContent = header + content;
+        return useWindowsLineEndings
+            ? DoTestWithTwoUpdates(fileName, ToWindowsLineEndings(initContent), ToWindowsLineEndings(expectedContent))
+            : DoTestWithTwoUpdates(fileName, initContent, expectedContent);
+    }
+
+    [Theory]
+    [InlineData("file.cs", "// SPDX-FileCopyrightText: Friedrich von Never <friedrich@fornever.me>\n")]
+    [InlineData("file.xml", "<!--\nSPDX-FileCopyrightText: Friedrich von Never <friedrich@fornever.me>\n-->\n")]
+    [InlineData("file.txt", "SPDX-FileCopyrightText: Friedrich von Never <friedrich@fornever.me>\n")]
+    public Task HeaderWithoutLicensesIsStable(string fileName, string header) =>
+        DoTestWithTwoUpdates(fileName, "content\n", header + "content\n", licenses: []);
+
+    [Theory]
+    [InlineData("file.cs", "// SPDX-License-Identifier: MIT\n")]
+    [InlineData("file.xml", "<!--\nSPDX-License-Identifier: MIT\n-->\n")]
+    [InlineData("file.txt", "SPDX-License-Identifier: MIT\n")]
+    public Task HeaderWithoutCopyrightsIsStable(string fileName, string header) =>
+        DoTestWithTwoUpdates(fileName, "content\n", header + "content\n", contributors: []);
+
+    [Theory]
+    [InlineData("file.sh", "#!/bin/sh")]
+    [InlineData("file.sh", "#!/bin/sh\ncontent\n")]
+    [InlineData("file.xml", "<a/>\n")]
+    [InlineData("file.txt", "")]
+    public Task EmptyMetadataDoesNotChangeFile(string fileName, string content) =>
+        DoTestWithTwoUpdates(fileName, content, content, licenses: [], contributors: []);
 
     [Theory]
     [InlineData("file.xml", "<?xml-stylesheet href=\"a\"?>\n<a/>")]
@@ -499,18 +596,22 @@ public class UpdateFileTests
     private static Task DoTestWithTwoUpdates(
         string fileName,
         string initContent,
-        string expectedContent) => DoWithTempDir(async dir =>
+        string expectedContent,
+        ImmutableArray<string>? licenses = null,
+        ImmutableArray<CopyrightNotice>? contributors = null) => DoWithTempDir(async dir =>
     {
-        var entry = new ReuseFileEntry(dir / fileName, Licenses, Contributors);
+        var entry = new ReuseFileEntry(dir / fileName, licenses ?? Licenses, contributors ?? Contributors);
         await entry.Path.WriteAllTextAsync(initContent);
 
         // The second update should find the header written by the first one.
         for (var i = 0; i < 2; ++i)
         {
             await entry.UpdateFileContents(UnknownFileTypeBehavior.Error);
-            Assert.Equal(expectedContent.TrimEnd(), (await entry.Path.ReadAllTextAsync()).TrimEnd());
+            Assert.Equal(expectedContent, await entry.Path.ReadAllTextAsync());
         }
     });
+
+    private static string ToWindowsLineEndings(string content) => content.Replace("\n", "\r\n");
 
     private class TestCommenter : ICommenter
     {
@@ -518,7 +619,16 @@ public class UpdateFileTests
             IEnumerable<CopyrightNotice> copyrightNotices,
             IEnumerable<string> licenseIdentifiers) => "header\n";
 
-        public string RemoveHeader(string currentContent) => currentContent;
+        public string RemoveHeader(string currentContent)
+        {
+            foreach (var header in new[] { "header\n", "header\r\n" })
+            {
+                if (currentContent.StartsWith(header, StringComparison.Ordinal))
+                    return currentContent[header.Length..];
+            }
+
+            return currentContent;
+        }
     }
 
     private static Task DoTest(
