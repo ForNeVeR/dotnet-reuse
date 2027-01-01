@@ -38,53 +38,6 @@ public class ReuseDirectoryTests
     });
 
     [Fact]
-    public Task ReuseTomlFilesAreApplied() => DoWithTempDir(async dir =>
-    {
-        await WriteFile(dir, "REUSE.toml", """
-            version = 1
-
-            [[annotations]]
-            path = "**"
-            SPDX-FileCopyrightText = "2026 Root Holder"
-            SPDX-License-Identifier = "MIT"
-            """);
-        await WriteFile(dir, "sub/REUSE.toml", """
-            version = 1
-
-            [[annotations]]
-            path = "*.bin"
-            precedence = "aggregate"
-            SPDX-FileCopyrightText = "2026 Sub Holder"
-            SPDX-License-Identifier = "CC0-1.0"
-            """);
-        await WriteFile(dir, "plain.txt", "Nothing here.");
-        await WriteFile(dir, "header.cs", """
-            // SPDX-FileCopyrightText: 2026 Header Holder
-            //
-            // SPDX-License-Identifier: Apache-2.0
-            """);
-        await WriteFile(dir, "sub/data.bin", "data");
-        await WriteFile(dir, "sub/image.bin", "image");
-        await WriteFile(dir, "sub/image.bin.license", """
-            SPDX-FileCopyrightText: 2026 Sidecar Holder
-
-            SPDX-License-Identifier: GPL-3.0-or-later
-            """);
-
-        var entries = await ReadEntries(dir);
-
-        Assert.DoesNotContain("REUSE.toml", entries.Keys);
-        Assert.DoesNotContain("sub/REUSE.toml", entries.Keys);
-        AssertEntry(entries["plain.txt"], ["MIT"], ["2026 Root Holder"]);
-        AssertEntry(entries["header.cs"], ["Apache-2.0"], ["2026 Header Holder"]);
-        AssertEntry(entries["sub/data.bin"], ["CC0-1.0", "MIT"], ["2026 Sub Holder", "2026 Root Holder"]);
-        AssertEntry(
-            entries["sub/image.bin"],
-            ["CC0-1.0", "GPL-3.0-or-later"],
-            ["2026 Sub Holder", "2026 Sidecar Holder"]);
-    });
-
-    [Fact]
     public Task ContributorsDoNotHideSidecarLicenses() => DoWithTempDir(async dir =>
     {
         await WriteFile(dir, "file.txt", "SPDX-FileContributor: Inline");
@@ -135,6 +88,53 @@ public class ReuseDirectoryTests
         AssertEntry(entries["file.txt"], ["MIT"], []);
         Assert.Equal("Alice", Assert.Single(entries["file.txt"].Contributors));
         Assert.Equal("Bob", Assert.Single(entries["image.bin"].Contributors));
+    });
+
+    [Fact]
+    public Task ReuseTomlFilesAreApplied() => DoWithTempDir(async dir =>
+    {
+        await WriteFile(dir, "REUSE.toml", """
+            version = 1
+
+            [[annotations]]
+            path = "**"
+            SPDX-FileCopyrightText = "2026 Root Holder"
+            SPDX-License-Identifier = "MIT"
+            """);
+        await WriteFile(dir, "sub/REUSE.toml", """
+            version = 1
+
+            [[annotations]]
+            path = "*.bin"
+            precedence = "aggregate"
+            SPDX-FileCopyrightText = "2026 Sub Holder"
+            SPDX-License-Identifier = "CC0-1.0"
+            """);
+        await WriteFile(dir, "plain.txt", "Nothing here.");
+        await WriteFile(dir, "header.cs", """
+            // SPDX-FileCopyrightText: 2026 Header Holder
+            //
+            // SPDX-License-Identifier: Apache-2.0
+            """);
+        await WriteFile(dir, "sub/data.bin", "data");
+        await WriteFile(dir, "sub/image.bin", "image");
+        await WriteFile(dir, "sub/image.bin.license", """
+            SPDX-FileCopyrightText: 2026 Sidecar Holder
+
+            SPDX-License-Identifier: GPL-3.0-or-later
+            """);
+
+        var entries = await ReadEntries(dir);
+
+        Assert.DoesNotContain("REUSE.toml", entries.Keys);
+        Assert.DoesNotContain("sub/REUSE.toml", entries.Keys);
+        AssertEntry(entries["plain.txt"], ["MIT"], ["2026 Root Holder"]);
+        AssertEntry(entries["header.cs"], ["Apache-2.0"], ["2026 Header Holder"]);
+        AssertEntry(entries["sub/data.bin"], ["CC0-1.0", "MIT"], ["2026 Sub Holder", "2026 Root Holder"]);
+        AssertEntry(
+            entries["sub/image.bin"],
+            ["CC0-1.0", "GPL-3.0-or-later"],
+            ["2026 Sub Holder", "2026 Sidecar Holder"]);
     });
 
     [Fact]
